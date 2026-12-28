@@ -100,29 +100,40 @@ public static class StateInspector
     /// <exception cref="ArgumentException">
     /// Thrown if there is not exactly one letter per qubit, or a letter is not I, X, Y or Z.
     /// </exception>
-    public static double Expectation(this QuantumCircuit circuit, string paulis)
+    /// <seealso cref="Simulation.Simulator.Expectation"/>
+    public static double Expectation(this QuantumCircuit circuit, string paulis) =>
+        Expectation(circuit.StateVector, circuit.QubitCount, paulis);
+
+    internal static void CheckPaulis(string paulis, int qubitCount)
     {
         if (paulis is null) throw new ArgumentNullException(nameof(paulis));
 
-        if (paulis.Length != circuit.QubitCount)
+        if (paulis.Length != qubitCount)
             throw new ArgumentException(
-                $"Expected one letter per qubit ({circuit.QubitCount}), but got {paulis.Length}.", nameof(paulis));
+                $"Expected one letter per qubit ({qubitCount}), but got {paulis.Length}.", nameof(paulis));
+
+        foreach (char pauli in paulis)
+        {
+            if (pauli is not ('I' or 'X' or 'Y' or 'Z'))
+                throw new ArgumentException($"'{pauli}' is not one of I, X, Y or Z.", nameof(paulis));
+        }
+    }
+
+    internal static double Expectation(Complex[] state, int qubitCount, string paulis)
+    {
+        CheckPaulis(paulis, qubitCount);
 
         // X and Y flip a qubit; Y and Z negate it when it is 1; every Y adds a factor of i.
         int flip = 0, sign = 0, ys = 0;
 
         foreach (char pauli in paulis)
         {
-            if (pauli is not ('I' or 'X' or 'Y' or 'Z'))
-                throw new ArgumentException($"'{pauli}' is not one of I, X, Y or Z.", nameof(paulis));
-
             flip = (flip << 1) | (pauli is 'X' or 'Y' ? 1 : 0);
             sign = (sign << 1) | (pauli is 'Y' or 'Z' ? 1 : 0);
             if (pauli == 'Y') ys++;
         }
 
         Complex sum = Complex.Zero;
-        Complex[] state = circuit.StateVector;
 
         for (int i = 0; i < state.Length; i++)
         {

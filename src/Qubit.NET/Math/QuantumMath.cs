@@ -23,6 +23,26 @@ internal static class QuantumMath
     /// </summary>
     private const int ParallelThreshold = 1 << 16;
 
+    /// <summary>Number of pieces a large state is split into by <see cref="ForEachChunk"/>.</summary>
+    private const int Chunks = 64;
+
+    /// <summary>
+    /// Calls the body with (from, to, chunk number) ranges covering a state vector, in parallel
+    /// if it is large. The ranges are always the same, so sums collected per chunk and added
+    /// in order do not depend on thread timing, which keeps seeded runs reproducible.
+    /// </summary>
+    private static void ForEachChunk(int length, Action<int, int, int> body)
+    {
+        if (length < ParallelThreshold)
+        {
+            body(0, length, 0);
+            return;
+        }
+
+        int size = length / Chunks;
+        Parallel.For(0, Chunks, c => body(c * size, (c + 1) * size, c));
+    }
+
     /// <summary>
     /// Applies a recorded unitary gate to a state vector, which may be modified in place.
     /// </summary>
@@ -147,9 +167,8 @@ internal static class QuantumMath
     /// <param name="controlQubits">The indices of the control qubits.</param>
     /// <returns>The updated quantum state vector.</returns>
     /// <remarks>
-    /// The general <see cref="ApplyMultiQubitGate"/> path allocates a fresh state vector per
-    /// gate. Controlled gates are the common case in real circuits, and they decompose into
-    /// an in-place pass, so they get their own route.
+    /// Controlled gates are the common case in real circuits, and only touch one pair of
+    /// amplitudes at a time, so they get a faster route than <see cref="ApplyMultiQubitGate"/>.
     /// </remarks>
     internal static Complex[] ApplyControlledSingleQubitGate(Complex[] state, Complex[,] gate,
         int targetQubit, params int[] controlQubits)
@@ -197,64 +216,57 @@ internal static class QuantumMath
     /// <summary>
     /// Applies a multi-qubit gate to a subset of qubits in a multi-qubit state vector.
     /// </summary>
-    /// <param name="state">The current full quantum state vector.</param>
+    /// <param name="state">The current full quantum state vector, modified in place.</param>
     /// <param name="gate">The unitary matrix representing the multi-qubit gate.</param>
     /// <param name="targetQubits">An array of qubit indices to which the gate should be applied.</param>
     /// <returns>The updated quantum state vector after applying the gate.</returns>
-    public static Complex[] ApplyMultiQubitGate(Complex[] state, Complex[,] gate, int[] targetQubits)
+    internal static Complex[] ApplyMultiQubitGate(Complex[] state, Complex[,] gate, int[] targetQubits)
     {
-        Complex[] newState = new Complex[state.Length]; // Initialize to zeros
+        int size = 1 << targetQubits.Length;
 
-        int targetCount = targetQubits.Length;
-        int outcomes = 1 << targetCount;
+        // Where each row's amplitude sits relative to the one with every target bit 0.
+        int[] offsets = new int[size];
 
-        // Precompute each target's bit mask once. The previous version called
-        // Array.IndexOf inside the per-basis-state loop, turning an O(2^n * 2^k) pass into
-        // O(2^n * k^2 + 2^n * 2^k).
-        int[] masks = new int[targetCount];
-        for (int k = 0; k < targetCount; k++)
-            masks[k] = 1 << targetQubits[k];
+        for (int row = 0; row < size; row++)
+        for (int k = 0; k < targetQubits.Length; k++)
+            offsets[row] |= ((row >> k) & 1) << targetQubits[k];
 
-        // Iterate through each basis state
-        for (int i = 0; i < state.Length; i++)
+        int targetMask = offsets[size - 1];
+
+        // Only the nonzero entries of rows that change anything: most of SWAP and Fredkin is
+        // the identity.
+        var rows = Enumerable.Range(0, size)
+            .Select(row => (Offset: offsets[row], Entries: Enumerable.Range(0, size)
+                .Where(column => gate[row, column] != Complex.Zero)
+                .Select(column => (Column: column, Value: gate[row, column]))
+                .ToArray()))
+            .Where((row, index) => row.Entries.Length != 1 || row.Entries[0] != (index, Complex.One))
+            .ToArray();
+
+        ForEachChunk(state.Length, (from, to, _) =>
         {
-            Complex amplitude = state[i];
+            Complex[] before = new Complex[size];
 
-            if (amplitude == Complex.Zero) continue;
-
-            // Extract the values of target qubits (as bits)
-            int targetBits = 0;
-            for (int k = 0; k < targetCount; k++)
+            for (int i = from; i < to; i++)
             {
-                if ((i & masks[k]) != 0)
-                    targetBits |= 1 << k;
-            }
+                if ((i & targetMask) != 0) continue;
 
-            // Clearing the target bits once means each destination index is a plain OR.
-            int baseIndex = i;
-            for (int k = 0; k < targetCount; k++)
-                baseIndex &= ~masks[k];
+                for (int column = 0; column < size; column++)
+                    before[column] = state[i | offsets[column]];
 
-            // Apply gate operation to this basis state
-            for (int j = 0; j < outcomes; j++)
-            {
-                Complex coefficient = gate[j, targetBits];
-
-                if (coefficient == Complex.Zero) continue;
-
-                // Create the new basis state index
-                int newIndex = baseIndex;
-                for (int k = 0; k < targetCount; k++)
+                foreach (var row in rows)
                 {
-                    if ((j & (1 << k)) != 0)
-                        newIndex |= masks[k];
+                    Complex sum = Complex.Zero;
+
+                    foreach (var entry in row.Entries)
+                        sum += entry.Value * before[entry.Column];
+
+                    state[i | row.Offset] = sum;
                 }
-
-                newState[newIndex] += coefficient * amplitude;
             }
-        }
+        });
 
-        return newState;
+        return state;
     }
 
     /// <summary>
@@ -307,6 +319,9 @@ internal static class QuantumMath
         return packed;
     }
 
+    private static double SquaredMagnitude(Complex value) =>
+        value.Real * value.Real + value.Imaginary * value.Imaginary;
+
     /// <summary>
     /// Whether the qubits are the whole register, highest first, so that a packed outcome is
     /// simply the basis state index.
@@ -332,13 +347,39 @@ internal static class QuantumMath
     /// <returns>Entry i is the total probability of outcomes 0 to i.</returns>
     internal static double[] CumulativeProbabilities(Complex[] state, int[] measuredQubits)
     {
-        bool wholeRegister = IsWholeRegister(state, measuredQubits);
         double[] probabilities = new double[1 << measuredQubits.Length];
 
-        for (int i = 0; i < state.Length; i++)
+        if (IsWholeRegister(state, measuredQubits))
         {
-            probabilities[wholeRegister ? i : PackBits(i, measuredQubits)] +=
-                state[i].Real * state[i].Real + state[i].Imaginary * state[i].Imaginary;
+            ForEachChunk(state.Length, (from, to, _) =>
+            {
+                for (int i = from; i < to; i++)
+                    probabilities[i] = SquaredMagnitude(state[i]);
+            });
+        }
+        else if (probabilities.Length <= 256)
+        {
+            // Few enough outcomes for every chunk to keep its own table.
+            double[]?[] tables = new double[]?[Chunks];
+
+            ForEachChunk(state.Length, (from, to, chunk) =>
+            {
+                double[] table = new double[probabilities.Length];
+
+                for (int i = from; i < to; i++)
+                    table[PackBits(i, measuredQubits)] += SquaredMagnitude(state[i]);
+
+                tables[chunk] = table;
+            });
+
+            foreach (double[] table in tables.OfType<double[]>())
+            for (int i = 0; i < probabilities.Length; i++)
+                probabilities[i] += table[i];
+        }
+        else
+        {
+            for (int i = 0; i < state.Length; i++)
+                probabilities[PackBits(i, measuredQubits)] += SquaredMagnitude(state[i]);
         }
 
         double total = 0;
@@ -380,69 +421,53 @@ internal static class QuantumMath
     }
 
     /// <summary>
-    /// Collapses the state to a measured outcome.
+    /// Collapses the state in place to a measured outcome: amplitudes that disagree with it
+    /// become zero, and the rest are renormalized.
     /// </summary>
-    internal static Complex[] Collapse(Complex[] state, int[] measuredQubits, int outcome) =>
-        IsWholeRegister(state, measuredQubits)
-            ? CollapseToState(state, outcome)
-            : CollapseToPartialMeasurement(state, measuredQubits, outcome);
-
-    /// <summary>
-    /// Collapses the quantum state to a single basis state based on the measured result.
-    /// After measurement, all states except the measured state are set to zero, and the measured state is set to 1.
-    /// </summary>
-    /// <param name="state">The quantum state vector before measurement.</param>
-    /// <param name="result">The index of the measured basis state.</param>
-    /// <returns>The collapsed quantum state vector with all other states set to 0, except for the measured state.</returns>
-    internal static Complex[] CollapseToState(Complex[] state, int result)
+    /// <param name="state">The quantum state vector, modified in place.</param>
+    /// <param name="measuredQubits">The qubits that were measured.</param>
+    /// <param name="outcome">What they read, first listed qubit most significant.</param>
+    internal static void Collapse(Complex[] state, int[] measuredQubits, int outcome)
     {
-        // Create a new state vector, initially filled with 0
-        Complex[] collapsedState = new Complex[state.Length];
+        int mask = 0, expected = 0;
 
-        // Set the component of the measured state to 1 (collapse to the measured state)
-        collapsedState[result] = Complex.One;
-        
-        return collapsedState;
-    }
-    
-    /// <summary>
-    /// Collapses the quantum state vector based on the result of a partial measurement.
-    /// Only the amplitudes consistent with the measured result on the specified qubits are preserved;
-    /// all other amplitudes are set to zero. The remaining state is renormalized to maintain a valid quantum state.
-    /// </summary>
-    /// <param name="state">The quantum state vector before measurement.</param>
-    /// <param name="measuredQubits">Indices of the qubits that were measured.</param>
-    /// <param name="result">
-    /// The integer-encoded result of the measurement, where the bit order corresponds to the order of qubit indices in <paramref name="measuredQubits"/>.
-    /// </param>
-    /// <returns>The collapsed and normalized quantum state vector after partial measurement.</returns>
-    internal static Complex[] CollapseToPartialMeasurement(Complex[] state, int[] measuredQubits, int result)
-    {
-        Complex[] collapsed = new Complex[state.Length];
-        double normSquared = 0.0;
-
-        for (int i = 0; i < state.Length; i++)
+        for (int b = 0; b < measuredQubits.Length; b++)
         {
-            if (PackBits(i, measuredQubits) == result)
-            {
-                collapsed[i] = state[i];
-                normSquared += state[i].Magnitude * state[i].Magnitude;
-            }
-            else
-            {
-                collapsed[i] = Complex.Zero;
-            }
-        }
-        
-        double norm = System.Math.Sqrt(normSquared);
-        for (int i = 0; i < collapsed.Length; i++)
-        {
-            collapsed[i] /= norm;
+            mask |= 1 << measuredQubits[b];
+            expected |= ((outcome >> (measuredQubits.Length - 1 - b)) & 1) << measuredQubits[b];
         }
 
-        return collapsed;
+        // Every qubit is known, so a single basis state is left. The old amplitudes are not read.
+        if (mask == state.Length - 1)
+        {
+            Array.Clear(state, 0, state.Length);
+            state[expected] = Complex.One;
+            return;
+        }
+
+        double[] sums = new double[Chunks];
+
+        ForEachChunk(state.Length, (from, to, chunk) =>
+        {
+            double sum = 0;
+
+            for (int i = from; i < to; i++)
+            {
+                if ((i & mask) == expected) sum += SquaredMagnitude(state[i]);
+            }
+
+            sums[chunk] = sum;
+        });
+
+        double norm = System.Math.Sqrt(sums.Sum());
+
+        ForEachChunk(state.Length, (from, to, _) =>
+        {
+            for (int i = from; i < to; i++)
+                state[i] = (i & mask) == expected ? state[i] / norm : Complex.Zero;
+        });
     }
-    
+
     /// <summary>
     /// The squared singular values of a matrix, in no particular order.
     /// </summary>

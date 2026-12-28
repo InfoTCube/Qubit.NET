@@ -28,7 +28,7 @@ public static class QasmExporter
     /// <c>QuantumCircuit.from_qasm_file("bell.qasm")</c>.
     /// </example>
     /// <exception cref="NotSupportedException">
-    /// Thrown if the circuit contains something OpenQASM 2.0 cannot express: a custom gate, a
+    /// Thrown if the circuit contains something OpenQASM 2.0 cannot express: a custom gate, noise, a
     /// gate conditioned on more than one classical bit, or a multi-controlled gate with more
     /// than <see cref="MaxExportedControls"/> controls.
     /// </exception>
@@ -212,6 +212,9 @@ public static class QasmExporter
             GateType.Custom => throw new NotSupportedException(
                 "Custom gates have no OPENQASM 2.0 equivalent. Rebuild the operation from "
                 + "standard gates before exporting."),
+            _ when gate.Matrix is null => throw new NotSupportedException(
+                "OPENQASM 2.0 cannot express noise. Leave it out of the circuit and pass a "
+                + "NoiseModel to Simulator.Run instead."),
             _ => throw new NotSupportedException($"Gate {gate.GateType} cannot be exported to QASM.")
         };
     }

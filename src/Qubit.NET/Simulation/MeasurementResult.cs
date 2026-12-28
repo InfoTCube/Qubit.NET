@@ -52,8 +52,18 @@ public sealed class MeasurementResult
     /// </summary>
     /// <param name="outcome">The outcome bitstring, for example "01".</param>
     /// <returns>The fraction of shots that produced <paramref name="outcome"/>.</returns>
+    /// <exception cref="ArgumentException">
+    /// Thrown if the outcome does not have exactly one 0 or 1 per measured qubit.
+    /// </exception>
     public double Probability(string outcome)
     {
+        if (outcome is null) throw new ArgumentNullException(nameof(outcome));
+
+        if (outcome.Length != QubitCount || outcome.Any(c => c is not ('0' or '1')))
+            throw new ArgumentException(
+                $"'{outcome}' is not an outcome of this measurement: expected {QubitCount} digits, each 0 or 1.",
+                nameof(outcome));
+
         int shots = Shots;
 
         if (shots == 0) return 0;

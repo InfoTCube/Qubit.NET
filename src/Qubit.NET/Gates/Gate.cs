@@ -13,7 +13,7 @@ internal sealed record Gate
     public GateType GateType { get; set; }
 
     /// <summary>
-    /// The gate's unitary matrix. Null only for <see cref="GateType.Measure"/> and <see cref="GateType.Reset"/>, which is
+    /// The gate's unitary matrix. Null for measurements, resets and noise, which is
     /// not a unitary operation.
     /// </summary>
     public Complex[,]? Matrix { get; set; }
@@ -57,6 +57,7 @@ internal sealed record Gate
         GateType.SY => [this, this with { GateType = GateType.Y, Matrix = QuantumGates.Y }],
         GateType.Measure => throw new InvalidOperationException("A measurement cannot be inverted."),
         GateType.Reset => throw new InvalidOperationException("A qubit reset cannot be inverted."),
+        _ when Matrix is null => throw new InvalidOperationException("Noise cannot be inverted."),
         _ =>
         [
             this with

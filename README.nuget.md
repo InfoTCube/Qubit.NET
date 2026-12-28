@@ -111,6 +111,7 @@ qc = QuantumCircuit.from_qasm_file("bell.qasm")
 - **30 gates** — Pauli, Hadamard, phase, √X/√Y/√Z, rotations, U3, controlled and multi-controlled forms, Toffoli, Fredkin, and your own unitary matrices
 - **Mid-circuit measurement and classical feedforward** — `MeasureInto` and `When`, enough for teleportation and error correction
 - **Circuit composition** — `Append` and `Inverse`
+- **Noise simulation** — bit and phase flips, depolarizing, amplitude damping and readout errors: `Simulator.Run(qc, 1000, new NoiseModel { Depolarizing = 0.01 })`
 - **Qubit reset** mid-circuit with `Reset(qubit)`
 - **Pauli expectation values** — `qc.Expectation("ZZI")`, for VQE and QAOA
 - **Entanglement entropy** between any subset of qubits and the rest

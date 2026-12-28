@@ -38,5 +38,9 @@ internal enum GateType
     CP,
     MCX,
     MCZ,
-    Reset
+    Reset,
+    BitFlip,
+    PhaseFlip,
+    Depolarize,
+    AmplitudeDamp
 }
