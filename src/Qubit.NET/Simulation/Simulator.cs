@@ -21,7 +21,8 @@ public static class Simulator
     /// <returns>
     /// One <see cref="MeasurementResult"/> per measurement in the circuit, in the order the
     /// measurements appear, each holding the outcome counts across all shots.
-    /// Empty if the circuit contains no measurement.
+    /// Empty if the circuit contains no measurement. A measurement inside a
+    /// <see cref="QuantumCircuit.When"/> body only counts the shots in which it ran.
     /// </returns>
     public static IList<MeasurementResult> Run(QuantumCircuit qc, int shots = 1)
     {
@@ -35,59 +36,55 @@ public static class Simulator
             stateVector = QuantumMath.InitializeState(stateVector, init.QubitIndex, init.Alpha, init.Beta);
         }
 
-        // Work on a local copy: Run must never mutate the circuit it is handed, or a
-        // second Run(qc, shots) would replay a circuit stripped of its own gates.
-        List<Gate> remainingGates = qc.Gates.ToList();
-
-        // Apply the deterministic prefix (everything before the first measurement) once,
-        // then replay only the rest per shot. A conditional gate depends on a measurement,
-        // so it can never appear in the prefix.
-        while (remainingGates.Count > 0 && remainingGates[0].GateType != GateType.Measure)
-        {
-            Gate currentGate = remainingGates[0];
-
-            stateVector = ApplyGate(stateVector, currentGate, currentGate.GateType);
-
-            remainingGates.RemoveAt(0);
-        }
-
-        List<MeasurementResult> results = new();
+        // One result per measurement, created up front so that a conditional measurement
+        // skipped in some shot cannot shift the counts of the ones after it.
+        List<MeasurementResult> results = qc.Gates
+            .Where(g => g.GateType == GateType.Measure)
+            .Select(g => new MeasurementResult(new int[1 << g.TargetQubits.Length], g.TargetQubits.Length))
+            .ToList();
 
         // Classical bits are re-derived every shot, so feedforward follows that shot's own
         // measurement outcomes.
         int[] classicalBits = new int[qc.QubitCount];
 
+        // Apply the deterministic prefix (everything before the first measurement) once,
+        // then replay only the rest per shot. Every classical bit still reads 0 here.
+        int prefix = 0;
+
+        for (; qc.Gates[prefix].GateType != GateType.Measure; prefix++)
+            Execute(qc.Gates[prefix], ref stateVector, classicalBits, qc.RandomSource);
+
+        List<Gate> remainingGates = qc.Gates.Skip(prefix).ToList();
+
+        // A single final measurement leaves nothing to replay: every shot samples the same
+        // distribution, so there is no need to copy or collapse the state at all.
+        if (remainingGates.Count == 1 && remainingGates[0].ConditionsHold(classicalBits))
+        {
+            double[] cumulative = QuantumMath.CumulativeProbabilities(stateVector, remainingGates[0].TargetQubits);
+
+            for (int i = 0; i < shots; i++)
+                results[0].Record(QuantumMath.SampleOutcome(cumulative, qc.RandomSource));
+
+            return results;
+        }
+
         for (int i = 0; i < shots; i++)
         {
-            Complex[] modStateVector = (Complex[])stateVector.Clone();
+            Complex[] shotState = (Complex[])stateVector.Clone();
 
             Array.Clear(classicalBits, 0, classicalBits.Length);
 
-            int measurmentNumber = 0;
+            int measurementNumber = 0;
 
             foreach (var gate in remainingGates)
             {
-                if (gate.ConditionBit is { } bit && classicalBits[bit] != gate.ConditionValue)
-                    continue;
+                int? outcome = Execute(gate, ref shotState, classicalBits, qc.RandomSource);
 
-                if (gate.GateType == GateType.Measure)
-                {
-                    int num = MeasureState(ref modStateVector, gate.TargetQubits, qc);
+                if (gate.GateType != GateType.Measure) continue;
 
-                    if (measurmentNumber + 1 > results.Count)
-                        results.Add(new MeasurementResult(
-                            new int[1 << gate.TargetQubits.Length], gate.TargetQubits.Length));
+                if (outcome is { } value) results[measurementNumber].Record(value);
 
-                    results[measurmentNumber].Record(num);
-
-                    RecordClassicalBits(gate, num, classicalBits, qc.QubitCount);
-
-                    measurmentNumber++;
-                }
-                else
-                {
-                    modStateVector = ApplyGate(modStateVector, gate, gate.GateType);
-                }
+                measurementNumber++;
             }
         }
 
@@ -95,28 +92,37 @@ public static class Simulator
     }
 
     /// <summary>
-    /// Writes a measurement outcome into the classical bits the gate targets.
+    /// Runs one recorded gate or measurement, unless its conditions rule it out. Both
+    /// <see cref="QuantumCircuit"/> and <see cref="Run"/> go through here, which is what
+    /// keeps a live circuit and its simulation in agreement.
     /// </summary>
-    /// <param name="gate">The measurement gate.</param>
-    /// <param name="outcome">The packed measurement outcome.</param>
-    /// <param name="classicalBits">The classical register for the current shot.</param>
-    /// <param name="qubitCount">Number of qubits in the circuit.</param>
-    /// <remarks>
-    /// The two measurement paths pack their outcome differently: a full-register
-    /// measurement returns a basis index, where qubit q sits at bit q, while a partial
-    /// measurement packs the listed qubits with the first one most significant.
-    /// </remarks>
-    private static void RecordClassicalBits(Gate gate, int outcome, int[] classicalBits, int qubitCount)
+    /// <param name="gate">The gate to run.</param>
+    /// <param name="state">The state vector, which may be modified in place or replaced.</param>
+    /// <param name="classicalBits">Classical bits that conditions read and measurements write.</param>
+    /// <param name="random">Source of randomness for measurements.</param>
+    /// <returns>
+    /// The outcome of a measurement, first measured qubit most significant. Null for a
+    /// unitary gate or a measurement that was skipped.
+    /// </returns>
+    internal static int? Execute(Gate gate, ref Complex[] state, int[] classicalBits, IRandomSource random)
     {
-        int width = gate.TargetQubits.Length;
-        bool fullRegister = width == qubitCount;
+        if (!gate.ConditionsHold(classicalBits)) return null;
 
-        for (int b = 0; b < gate.ClassicalBits.Length && b < width; b++)
+        if (gate.GateType != GateType.Measure)
         {
-            int shift = fullRegister ? gate.TargetQubits[b] : width - 1 - b;
-
-            classicalBits[gate.ClassicalBits[b]] = (outcome >> shift) & 1;
+            state = QuantumMath.ApplyGate(state, gate);
+            return null;
         }
+
+        int[] qubits = gate.TargetQubits;
+        int outcome = QuantumMath.SampleOutcome(QuantumMath.CumulativeProbabilities(state, qubits), random);
+
+        state = QuantumMath.Collapse(state, qubits, outcome);
+
+        for (int b = 0; b < qubits.Length; b++)
+            classicalBits[gate.ClassicalBits[b]] = (outcome >> (qubits.Length - 1 - b)) & 1;
+
+        return outcome;
     }
 
     /// <summary>
@@ -128,87 +134,4 @@ public static class Simulator
     /// and values are the counts of how often each outcome occurred.
     /// </returns>
     public static string GetStringResult(this MeasurementResult result) => result.ToString();
-
-    /// <summary>
-    /// Applies a quantum gate to the given state vector, modifying it according to the specified gate type.
-    /// Handles single-qubit and multi-qubit gates including controlled gates.
-    /// </summary>
-    /// <param name="stateVector">The current quantum state vector.</param>
-    /// <param name="currentGate">The gate to apply.</param>
-    /// <param name="gateType">The type of gate being applied.</param>
-    private static Complex[] ApplyGate(Complex[] stateVector, Gate currentGate, GateType gateType)
-    {
-        // Measure gates are handled by the caller and never reach here, so every gate at
-        // this point must carry a matrix.
-        Complex[,] matrix = currentGate.Matrix
-                            ?? throw new InvalidOperationException($"Gate {gateType} has no matrix.");
-
-        switch (gateType)
-        {
-            case GateType.I or GateType.H or GateType.X or GateType.Y or GateType.Z or GateType.S or GateType.Sdag 
-                or GateType.T or GateType.Tdag or GateType.Rx or GateType.Ry or GateType.Rz or GateType.SX 
-                or GateType.SY or GateType.SZ or GateType.U3:
-                stateVector = QuantumMath.ApplySingleQubitGate(stateVector, matrix, currentGate.TargetQubits[0]);
-                break;
-            case GateType.CNOT or GateType.CY or GateType.CZ or GateType.CH or GateType.CRx or GateType.CRy
-                or GateType.CRz or GateType.CU3:
-                stateVector = QuantumMath.ApplyControlledSingleQubitGate(stateVector,
-                    QuantumMath.ControlledCore(matrix),
-                    currentGate.TargetQubits[0], currentGate.ControlQubits[0]);
-                break;
-            case GateType.SWAP:
-                stateVector = QuantumMath.ApplyMultiQubitGate(stateVector, matrix,
-                    currentGate.TargetQubits);
-                break;
-            case GateType.Toffoli:
-                stateVector = QuantumMath.ApplyControlledSingleQubitGate(stateVector,
-                    QuantumMath.ControlledCore(matrix),
-                    currentGate.TargetQubits[0], currentGate.ControlQubits[0], currentGate.ControlQubits[1]);
-                break;
-            case GateType.Fredkin:
-                stateVector = QuantumMath.ApplyMultiQubitGate(stateVector, matrix,
-                    [currentGate.TargetQubits[1], currentGate.TargetQubits[0], currentGate.ControlQubits[0]]);
-                break;
-            case GateType.Custom:
-                stateVector = QuantumMath.ApplyMultiQubitGate(stateVector, matrix,
-                    Enumerable.Reverse(currentGate.TargetQubits).ToArray());
-                break;
-        }
-
-        return stateVector;
-    }
-    
-    /// <summary>
-    /// Measures the quantum register, collapsing the state to one of the basis states.
-    /// The measurement is a probabilistic process where the state collapses to a classical bit (0 or 1) with respective probabilities.
-    /// The method updates the quantum state vector after the measurement, reducing the state to the measured result.
-    /// </summary>
-    /// <param name="stateVector">The current state vector.</param>
-    /// <param name="qubits">An array of qubits to measure</param>
-    /// <param name="qc">Quantum circuit running.</param>
-    /// <returns>The index of the measured basis state, representing the outcome of the measurement.</returns>
-    private static int MeasureState(ref Complex[] stateVector, int[] qubits, QuantumCircuit qc)
-    {
-        int result;
-        
-        // If measuring all qubits, use much more efficient method
-        if (qubits.Length == qc.QubitCount)
-        {
-            // Perform a measurement by sampling from the current state vector probabilities
-            result = QuantumMath.SampleMeasurement(stateVector, qc.RandomSource);
-    
-            // Collapse the quantum state to the measured state (collapse the superposition)
-            stateVector = QuantumMath.CollapseToState(stateVector, result);
-            
-            return result;
-        }
-        
-        // Perform a measurement by sampling from the current state vector probabilities
-        result = QuantumMath.SamplePartialMeasurement(stateVector, qubits, qc.RandomSource);
-    
-        // Collapse the quantum state to the measured state (collapse the superposition)
-        stateVector = QuantumMath.CollapseToPartialMeasurement(stateVector, qubits, result);
-
-        return result;
-    }
 }

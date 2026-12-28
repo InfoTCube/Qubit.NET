@@ -293,6 +293,18 @@ public static class QuantumGates
     }
     
     /// <summary>
+    /// Controlled phase gate: multiplies |11⟩ by e^(iλ) and leaves every other state alone.
+    /// </summary>
+    /// <param name="lambda">The phase angle in radians.</param>
+    public static Complex[,] CP(double lambda) => new Complex[,]
+    {
+        { 1, 0, 0, 0 },
+        { 0, 1, 0, 0 },
+        { 0, 0, 1, 0 },
+        { 0, 0, 0, Complex.Exp(Complex.ImaginaryOne * lambda) }
+    };
+
+    /// <summary>
     /// Builds a controlled <see cref="U3"/> gate.
     /// </summary>
     /// <param name="theta">The rotation angle in radians.</param>

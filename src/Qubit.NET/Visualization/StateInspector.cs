@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text;
+using Qubit.NET.Math;
 
 namespace Qubit.NET.Visualization;
 
@@ -79,6 +80,61 @@ public static class StateInspector
         }
 
         return one;
+    }
+
+    /// <summary>
+    /// The entanglement entropy between the given qubits and the rest of the register, in bits.
+    /// </summary>
+    /// <param name="circuit">The circuit to inspect.</param>
+    /// <param name="qubits">The qubits on one side of the split. Their order does not matter.</param>
+    /// <returns>
+    /// 0 if the two sides are not entangled, up to one bit per qubit of the smaller side. Half
+    /// of a Bell pair gives 1.
+    /// </returns>
+    /// <remarks>
+    /// This is the von Neumann entropy of either side's reduced state. The cost grows
+    /// steeply with the size of the smaller side.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown if a qubit is out of range.</exception>
+    /// <exception cref="ArgumentException">Thrown if no qubits are given, or one is repeated.</exception>
+    public static double EntanglementEntropy(this QuantumCircuit circuit, params int[] qubits)
+    {
+        if (qubits.Length == 0) throw new ArgumentException("At least one qubit is required.", nameof(qubits));
+
+        foreach (int qubit in qubits)
+        {
+            if (qubit < 0 || qubit >= circuit.QubitCount)
+                throw new ArgumentOutOfRangeException(nameof(qubits), qubit,
+                    $"Qubit index must be between [0 and {circuit.QubitCount})");
+        }
+
+        if (qubits.Distinct().Count() != qubits.Length)
+            throw new ArgumentException("Every qubit must be different.", nameof(qubits));
+
+        // Both sides of a pure state have the same entropy, so work with the smaller one.
+        int[] rest = Enumerable.Range(0, circuit.QubitCount).Except(qubits).ToArray();
+        (int[] small, int[] large) = qubits.Length <= rest.Length ? (qubits, rest) : (rest, qubits);
+
+        // The amplitudes as a matrix, one row per basis state of the smaller side. Its
+        // squared singular values are the eigenvalues of the reduced density matrix.
+        Complex[][] rows = new Complex[1 << small.Length][];
+
+        for (int r = 0; r < rows.Length; r++)
+            rows[r] = new Complex[1 << large.Length];
+
+        Complex[] state = circuit.StateVector;
+
+        for (int i = 0; i < state.Length; i++)
+            rows[QuantumMath.PackBits(i, small)][QuantumMath.PackBits(i, large)] = state[i];
+
+        double entropy = 0;
+
+        foreach (double p in QuantumMath.SquaredSingularValues(rows))
+        {
+            if (p > 1e-15) entropy -= p * System.Math.Log(p, 2);
+        }
+
+        return System.Math.Max(0, entropy);
     }
 
     /// <summary>

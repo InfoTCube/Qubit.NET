@@ -48,7 +48,7 @@ public class GateAlgebraTests
     {
         // U†U must be the identity. Exercised through Custom(), which validates unitarity
         // and only accepts matrices of up to 4 qubits.
-        int qubits = (int)Math.Log2(gate.GetLength(0));
+        int qubits = (int)Math.Round(Math.Log(gate.GetLength(0), 2));
 
         QuantumCircuit qc = new(qubits);
 

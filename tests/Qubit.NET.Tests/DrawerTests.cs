@@ -29,8 +29,8 @@ public class DrawerTests
     {
         string[] lines = Lines(new QuantumCircuit(2));
 
-        Assert.Equal(2, lines.Count(l => l.StartsWith('q')));
-        Assert.All(lines.Where(l => l.StartsWith('q')), l => Assert.Contains('─', l));
+        Assert.Equal(2, lines.Count(l => l.StartsWith("q")));
+        Assert.All(lines.Where(l => l.StartsWith("q")), l => Assert.Contains('─', l));
     }
 
     [Fact]

@@ -4,6 +4,49 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0]
+
+### Added
+
+- `CP` (controlled phase), and `MCX` and `MCZ` with any number of controls.
+- `QuantumCircuit.Append(circuit)` and `QuantumCircuit.Inverse()`.
+- `EntanglementEntropy(qubits)`, the entropy in bits between any subset of qubits and the
+  rest of the register.
+- `new PseudoRandomSource(seed)` for reproducible runs.
+- `Algorithms.Grover` works on any number of qubits rather than at most 3.
+
+### Performance
+
+- `Simulator.Run` samples every shot from one probability table when the circuit's only
+  measurement is its last step, instead of copying the state for each shot.
+
+### Changed
+
+- `QFT()` without arguments treats qubit 0 as least significant, matching the bitstrings used
+  everywhere else. Pass the qubits explicitly to choose another order.
+- `Initialize` throws on a qubit that has already been measured, and inside a `When` body.
+- QASM export of circuits with conditional gates declares a one-bit register per classical
+  bit (`c0`, `c1`, …) instead of `creg c[n]`. Exporting a nested `When` throws
+  `NotSupportedException`, as OpenQASM 2.0 cannot express it.
+- `Simulator.Run` with zero shots returns empty results rather than an empty list.
+- On Windows the test suite also runs on .NET Framework 4.8, covering the `netstandard2.0` build.
+- Updated the build-time Source Link package to 10.0.111, as 8.0.0 has a known vulnerability.
+
+### Fixed
+
+- `When` was ignored by `SWAP`, `Toffoli`, `Fredkin`, `Custom` and `Measure`, and by
+  `MeasureInto` on the live circuit. Nested `When` bodies checked only the innermost condition.
+- `Simulator.Run` ran conditional gates placed before the first measurement unconditionally.
+- `QFT` used controlled Rz rather than controlled phase gates, giving wrong relative phases.
+- `Simulator.Run` ignored the listed qubit order when a measurement named every qubit.
+- A conditional measurement skipped in some shots shifted the counts of later measurements.
+- Conditional gates exported QASM that Qiskit rejects.
+- Custom initial states exported to QASM as a comment, silently changing the circuit.
+- `SWAP` and `Fredkin` with a repeated qubit threw but still recorded the gate.
+- A random value of exactly 0 could select an impossible outcome and fill the state with NaN.
+- `Custom` kept a reference to the caller's matrix, so later edits changed the circuit.
+- Diagrams could draw a conditional gate level with the measurement it depends on.
+
 ## [1.0.1]
 
 ### Added

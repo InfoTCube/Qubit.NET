@@ -22,7 +22,8 @@ public sealed class MeasurementResult
     public int QubitCount { get; }
 
     /// <summary>
-    /// Total number of shots recorded.
+    /// Total number of shots recorded. For a conditional measurement, only the shots in which
+    /// it ran.
     /// </summary>
     public int Shots => _counts.Sum();
 

@@ -112,6 +112,11 @@ public static class QuantumCircuitDrawer
         IList<int> widths, QuantumCircuit circuit)
     {
         int lastGate = 0;
+
+        // The qubit whose measurement last wrote each classical bit, and the first column
+        // after it. A bit nothing has written yet is drawn as its own qubit.
+        int[] bitSource = Enumerable.Range(0, circuit.QubitCount).ToArray();
+        int[] bitReady = new int[circuit.QubitCount];
         
         foreach (var gate in circuit.Gates)
         {
@@ -126,6 +131,8 @@ public static class QuantumCircuitDrawer
                 reps = Enumerable.Repeat("M", targetQubits.Length).ToArray();
             else if(gate.GateType == GateType.Custom)
                 reps = Enumerable.Repeat("C", targetQubits.Length).ToArray();
+            else if(gate.GateType is GateType.MCX or GateType.MCZ)
+                reps = [..Enumerable.Repeat("@", controlQubits.Length), gate.GateType == GateType.MCX ? "+" : "Z"];
             else
                 reps = Helpers.GateTypeToCharRepresentation(gate.GateType);
             
@@ -133,12 +140,12 @@ public static class QuantumCircuitDrawer
 
             // A conditional gate depends on the measurement that wrote its classical bit,
             // so it must be laid out after that wire's last gate and connected back to it.
-            // The bit is not in involvedQubits, which drives symbol placement, only layout.
-            var layoutQubits = gate.ConditionBit is { } conditionBit
-                ? involvedQubits.Append(conditionBit).ToList()
-                : involvedQubits;
+            // The source is not in involvedQubits, which drives symbol placement, only layout.
+            var layoutQubits = involvedQubits
+                .Union(gate.Conditions.Select(c => bitSource[c.Bit]))
+                .ToList();
 
-            int farthestIndex = 0;
+            int farthestIndex = gate.Conditions.Select(c => bitReady[c.Bit]).DefaultIfEmpty(0).Max();
 
             foreach (int qubit in layoutQubits)
             {
@@ -146,7 +153,7 @@ public static class QuantumCircuitDrawer
 
                 if (gatePositions[circuit.QubitCount - 1 - qubit].Any())
                 {
-                    current = gatePositions[circuit.QubitCount - 1 - qubit].Last().Item2 + 1;
+                    current = gatePositions[circuit.QubitCount - 1 - qubit].Max(g => g.Item2) + 1;
                 }
 
                 farthestIndex = current > farthestIndex ? current : farthestIndex;
@@ -185,6 +192,12 @@ public static class QuantumCircuitDrawer
                 iter++;
             }
             
+            for (int b = 0; b < gate.ClassicalBits.Length; b++)
+            {
+                bitSource[gate.ClassicalBits[b]] = targetQubits[b];
+                bitReady[gate.ClassicalBits[b]] = farthestIndex + 1;
+            }
+
             // Set additional length of a gate if needed
             int maxWidth = reps.OrderByDescending(r => r.Length).First().Length - 1;
             while(widths.Count <= farthestIndex) widths.Add(0);
@@ -202,6 +215,11 @@ public static class QuantumCircuitDrawer
                     }
                     barPositions[i].Add(farthestIndex);
                 }
+
+                // Mark the lowest wire too when it is only read as a condition, so that
+                // nothing later is placed in the same column.
+                if (!involvedQubits.Contains(layoutQubits.Min()))
+                    gatePositions[circuit.QubitCount - 1 - layoutQubits.Min()].Add(("|", farthestIndex));
             }
             
             lastGate = farthestIndex > lastGate ? farthestIndex : lastGate;
@@ -235,7 +253,7 @@ public static class QuantumCircuitDrawer
 
             sb.Append($"q{i} ({initState}): ");
 
-            foreach (var gatePos in gatePositions[circuit.QubitCount-1-i])
+            foreach (var gatePos in gatePositions[circuit.QubitCount-1-i].OrderBy(g => g.Item2))
             {
                 int additionalWidth = widths.Skip(counter+1).Take(gatePos.Item2 - counter - 1).Sum();
                 sb.Append('\u2500', ((gatePos.Item2-counter-1)*5)+additionalWidth);
@@ -276,7 +294,7 @@ public static class QuantumCircuitDrawer
             counter = -1;
 
             sb.Append(' ', 8);
-            foreach (var barPos in barPositions[circuit.QubitCount-1-i])
+            foreach (var barPos in barPositions[circuit.QubitCount-1-i].OrderBy(b => b))
             {
                 if(i == 0) continue;
 

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using Qubit.NET.Gates;
 using Qubit.NET.Math;
+using Qubit.NET.Simulation;
 using Qubit.NET.Utilities;
 
 namespace Qubit.NET;
@@ -44,7 +45,7 @@ public class QuantumCircuit
     internal IList<InitialState> Initializations = new List<InitialState>();
     
     /// <summary>
-    /// Tracks whether each qubit has been modified (i.e., had a gate applied).
+    /// Tracks whether each qubit has been modified (i.e., had a gate recorded or been measured).
     /// This is used to prevent initialization of qubits after they have been altered,
     /// maintaining consistency with quantum circuit behavior.
     /// </summary>
@@ -57,9 +58,9 @@ public class QuantumCircuit
     private readonly int[] _classicalBits;
 
     /// <summary>
-    /// The condition currently in force, set while inside a <see cref="When"/> body.
+    /// The conditions currently in force, one per enclosing <see cref="When"/> body.
     /// </summary>
-    private (int Bit, int Value)? _activeCondition;
+    private (int Bit, int Value)[] _activeConditions = [];
 
     /// <summary>
     /// Largest supported qubit count. The state vector holds 2^n <see cref="Complex"/>
@@ -112,50 +113,30 @@ public class QuantumCircuit
     /// The measurement is a probabilistic process where the state collapses to a classical bit (0 or 1) with respective probabilities.
     /// The method updates the quantum state vector after the measurement, reducing the state to the measured result.
     /// </summary>
-    /// <returns>The index of the measured basis state, representing the outcome of the measurement.</returns>
+    /// <param name="qubits">
+    /// The qubits to measure, in the order their bits should appear in the result. Measures
+    /// the whole register, highest qubit first, if omitted.
+    /// </param>
+    /// <returns>
+    /// The outcome as a bitstring. Inside a <see cref="When"/> body whose condition does not
+    /// hold nothing is measured, and the classical bits are returned as they stand.
+    /// </returns>
     public string Measure(params int[] qubits)
     {
-        foreach (var q in qubits)
-            CheckQubit(q);
-        
-        CheckIfDifferentQubits(qubits);
-        
+        int[] measured = qubits.Length == 0
+            ? Enumerable.Range(0, QubitCount).Reverse().ToArray()
+            : (int[])qubits.Clone();
+
         // Each measured qubit writes into the classical bit of the same index, so that
         // When() can condition on it without any extra bookkeeping.
-        int[] measured = qubits.Length == 0 ? Enumerable.Range(0, QubitCount).ToArray() : qubits;
-
-        Gate measure = new Gate()
+        Add(new Gate
         {
             GateType = GateType.Measure,
             TargetQubits = measured,
             ClassicalBits = measured
-        };
+        });
 
-        Gates.Add(measure);
-
-        // If measuring all qubits, use much more efficient method
-        if (qubits.Length == 0)
-        {
-            // Perform a measurement by sampling from the current state vector probabilities
-            var result = QuantumMath.SampleMeasurement(StateVector, RandomSource);
-
-            // Collapse the quantum state to the measured state (collapse the superposition)
-            StateVector = QuantumMath.CollapseToState(StateVector, result);
-
-            for (int q = 0; q < QubitCount; q++)
-                _classicalBits[q] = (result >> q) & 1;
-
-            return Convert.ToString(result, 2).PadLeft(QubitCount, '0');
-        }
-
-        var partialResult = QuantumMath.SamplePartialMeasurement(StateVector, qubits, RandomSource);
-        StateVector = QuantumMath.CollapseToPartialMeasurement(StateVector, qubits, partialResult);
-
-        // SamplePartialMeasurement packs bits with the first listed qubit most significant.
-        for (int b = 0; b < qubits.Length; b++)
-            _classicalBits[qubits[b]] = (partialResult >> (qubits.Length - 1 - b)) & 1;
-
-        return Convert.ToString(partialResult, 2).PadLeft(qubits.Length, '0');
+        return string.Concat(measured.Select(q => _classicalBits[q]));
     }
 
     /// <summary>
@@ -164,28 +145,25 @@ public class QuantumCircuit
     /// </summary>
     /// <param name="qubit">The index of the qubit to measure.</param>
     /// <param name="classicalBit">The classical bit to store the outcome in.</param>
-    /// <returns>The measured value, 0 or 1.</returns>
+    /// <returns>
+    /// The measured value, 0 or 1. Inside a <see cref="When"/> body whose condition does not
+    /// hold nothing is measured, and the classical bit is returned as it stands.
+    /// </returns>
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if either index is out of range.
     /// </exception>
     public int MeasureInto(int qubit, int classicalBit)
     {
-        CheckQubit(qubit);
         CheckClassicalBit(classicalBit);
 
-        Gates.Add(Record(new Gate
+        Add(new Gate
         {
             GateType = GateType.Measure,
             TargetQubits = [qubit],
             ClassicalBits = [classicalBit]
-        }));
+        });
 
-        int result = QuantumMath.SamplePartialMeasurement(StateVector, [qubit], RandomSource);
-        StateVector = QuantumMath.CollapseToPartialMeasurement(StateVector, [qubit], result);
-
-        _classicalBits[classicalBit] = result;
-
-        return result;
+        return _classicalBits[classicalBit];
     }
 
     /// <summary>
@@ -207,7 +185,8 @@ public class QuantumCircuit
     /// <remarks>
     /// Gates inside the body are always recorded, so <see cref="Simulation.Simulator"/>
     /// re-evaluates the condition on every shot. They are applied to this circuit's live
-    /// state vector only when the condition currently holds.
+    /// state vector only when the condition currently holds. Bodies can be nested, in which
+    /// case every enclosing condition must hold.
     /// </remarks>
     public void When(int classicalBit, int value, Action<QuantumCircuit> body)
     {
@@ -215,8 +194,8 @@ public class QuantumCircuit
 
         if (body is null) throw new ArgumentNullException(nameof(body));
 
-        var previous = _activeCondition;
-        _activeCondition = (classicalBit, value);
+        var previous = _activeConditions;
+        _activeConditions = [..previous, (classicalBit, value)];
 
         try
         {
@@ -224,7 +203,7 @@ public class QuantumCircuit
         }
         finally
         {
-            _activeCondition = previous;
+            _activeConditions = previous;
         }
     }
 
@@ -254,7 +233,7 @@ public class QuantumCircuit
         Array.Clear(_isQubitModified, 0, _isQubitModified.Length);
         Array.Clear(_classicalBits, 0, _classicalBits.Length);
 
-        _activeCondition = null;
+        _activeConditions = [];
     }
 
     /// <summary>
@@ -305,12 +284,20 @@ public class QuantumCircuit
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if the qubit index is out of range.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if the qubit already has a gate or measurement, or inside a
+    /// <see cref="When"/> body: initialization happens before the circuit runs, so it
+    /// cannot depend on a measurement.
+    /// </exception>
     /// <exception cref="ArgumentException">
     /// Thrown if the state is not normalized, i.e. |α|² + |β|² ≠ 1.
     /// </exception>
     public void Initialize(int qubit, Complex alpha, Complex beta, State state = State.Custom)
     {
         CheckQubit(qubit);
+
+        if (_activeConditions.Length > 0)
+            throw new InvalidOperationException("A qubit cannot be initialized conditionally.");
 
         if (_isQubitModified[qubit])
             throw new InvalidOperationException($"Qubit {qubit} has already been modified and cannot be re-initialized.");
@@ -635,6 +622,78 @@ public class QuantumCircuit
         ApplyControlled(GateType.CU3, QuantumGates.CU3(theta, phi, lambda), targetQubit, controlQubit, theta, phi, lambda);
 
     /// <summary>
+    /// Applies the CP gate (controlled phase) to the specified qubits.
+    /// The CP gate multiplies the amplitude by e^(iλ) when both qubits are in state |1⟩. Unlike
+    /// <see cref="CRz"/> it leaves the target's |0⟩ component alone, which is what the QFT needs.
+    /// </summary>
+    /// <param name="controlQubit">The index of the control qubit.</param>
+    /// <param name="targetQubit">The index of the target qubit.</param>
+    /// <param name="lambda">The phase angle (in radians).</param>
+    /// <exception cref="QubitIndexOutOfRangeException">
+    /// Thrown if any of the qubit indices are out of range.
+    /// </exception>
+    public void CP(int controlQubit, int targetQubit, double lambda) =>
+        ApplyControlled(GateType.CP, QuantumGates.CP(lambda), targetQubit, controlQubit, lambda);
+
+    /// <summary>
+    /// Applies a multi-controlled X gate, which flips the target qubit if every control qubit
+    /// is in state |1⟩. One control is a <see cref="CNOT"/> and two are a <see cref="Toffoli"/>.
+    /// </summary>
+    /// <param name="controlQubits">The indices of the control qubits, at least one.</param>
+    /// <param name="targetQubit">The index of the target qubit.</param>
+    /// <exception cref="ArgumentException">
+    /// Thrown if there are no control qubits, or if any qubit is repeated.
+    /// </exception>
+    /// <exception cref="QubitIndexOutOfRangeException">
+    /// Thrown if any of the qubit indices are out of range.
+    /// </exception>
+    public void MCX(int[] controlQubits, int targetQubit)
+    {
+        CheckHasControls(controlQubits);
+
+        if (controlQubits.Length == 1)
+            CNOT(controlQubits[0], targetQubit);
+        else if (controlQubits.Length == 2)
+            Toffoli(controlQubits[0], controlQubits[1], targetQubit);
+        else
+            Add(new Gate
+            {
+                GateType = GateType.MCX,
+                Matrix = QuantumGates.X,
+                TargetQubits = [targetQubit],
+                ControlQubits = (int[])controlQubits.Clone()
+            });
+    }
+
+    /// <summary>
+    /// Applies a multi-controlled Z gate, which flips the phase of the state in which every
+    /// control qubit and the target are |1⟩. One control is a <see cref="CZ"/>.
+    /// </summary>
+    /// <param name="controlQubits">The indices of the control qubits, at least one.</param>
+    /// <param name="targetQubit">The index of the target qubit.</param>
+    /// <exception cref="ArgumentException">
+    /// Thrown if there are no control qubits, or if any qubit is repeated.
+    /// </exception>
+    /// <exception cref="QubitIndexOutOfRangeException">
+    /// Thrown if any of the qubit indices are out of range.
+    /// </exception>
+    public void MCZ(int[] controlQubits, int targetQubit)
+    {
+        CheckHasControls(controlQubits);
+
+        if (controlQubits.Length == 1)
+            CZ(controlQubits[0], targetQubit);
+        else
+            Add(new Gate
+            {
+                GateType = GateType.MCZ,
+                Matrix = QuantumGates.Z,
+                TargetQubits = [targetQubit],
+                ControlQubits = (int[])controlQubits.Clone()
+            });
+    }
+
+    /// <summary>
     /// Applies the SWAP gate to the specified qubits, exchanging their states.
     /// </summary>
     /// <param name="firstQubit">The index of the first qubit.</param>
@@ -642,22 +701,13 @@ public class QuantumCircuit
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if any of the qubit indices are out of range.
     /// </exception>
-    public void SWAP(int firstQubit, int secondQubit)
-    {
-        CheckQubit(firstQubit);
-        CheckQubit(secondQubit);
-        
-        Gate swapGate = new Gate
+    public void SWAP(int firstQubit, int secondQubit) =>
+        Add(new Gate
         {
             GateType = GateType.SWAP,
             Matrix = QuantumGates.SWAP,
-            TargetQubits = [secondQubit, firstQubit],
-        };
-        
-        Gates.Add(swapGate);
-        
-        ApplyGate(QuantumGates.SWAP, [secondQubit, firstQubit]);
-    }
+            TargetQubits = [secondQubit, firstQubit]
+        });
 
     /// <summary>
     /// Applies the Toffoli(CCX) gate (Controlled-Controlled-NOT) to the specified qubits.
@@ -669,32 +719,14 @@ public class QuantumCircuit
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if any of the qubit indices are out of range.
     /// </exception>
-    public void Toffoli(int firstControlQubit, int secondControlQubit, int targetQubit)
-    {
-        CheckQubit(firstControlQubit);
-        CheckQubit(secondControlQubit);
-        CheckQubit(targetQubit);
-        
-        CheckIfDifferentQubits([firstControlQubit, secondControlQubit, targetQubit]);
-
-        Gate toffoliGate = new Gate
+    public void Toffoli(int firstControlQubit, int secondControlQubit, int targetQubit) =>
+        Add(new Gate
         {
             GateType = GateType.Toffoli,
             Matrix = QuantumGates.Toffoli,
             TargetQubits = [targetQubit],
             ControlQubits = [secondControlQubit, firstControlQubit]
-        };
-
-        Gates.Add(toffoliGate);
-
-        StateVector = QuantumMath.ApplyControlledSingleQubitGate(
-            StateVector, QuantumMath.ControlledCore(QuantumGates.Toffoli),
-            targetQubit, firstControlQubit, secondControlQubit);
-
-        _isQubitModified[targetQubit] = true;
-        _isQubitModified[firstControlQubit] = true;
-        _isQubitModified[secondControlQubit] = true;
-    }
+        });
 
     /// <summary>
     /// Applies the Fredkin gate (Controlled-SWAP) to the specified qubits.
@@ -706,24 +738,14 @@ public class QuantumCircuit
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if any of the qubit indices are out of range.
     /// </exception>
-    public void Fredkin(int controlQubit, int firstTargetQubit, int secondTargetQubit)
-    {
-        CheckQubit(controlQubit);
-        CheckQubit(firstTargetQubit);
-        CheckQubit(secondTargetQubit);
-        
-        Gate fredkinGate = new Gate
+    public void Fredkin(int controlQubit, int firstTargetQubit, int secondTargetQubit) =>
+        Add(new Gate
         {
             GateType = GateType.Fredkin,
             Matrix = QuantumGates.Fredkin,
             TargetQubits = [secondTargetQubit, firstTargetQubit],
             ControlQubits = [controlQubit]
-        };
-        
-        Gates.Add(fredkinGate);
-        
-        ApplyGate(QuantumGates.Fredkin, [secondTargetQubit, firstTargetQubit, controlQubit]);
-    }
+        });
 
     /// <summary>
     /// Applies a custom quantum gate defined by a unitary matrix to the specified target qubits.
@@ -746,11 +768,6 @@ public class QuantumCircuit
             throw new ArgumentException("Custom gate can only be applied to 1 to 4 qubits.");
         }
 
-        foreach (int q in qubits)
-            CheckQubit(q);
-        
-        CheckIfDifferentQubits(qubits);
-        
         int expectedMatrixSize = 1 << numQubits; // 2^n
         if (matrix.GetLength(0) != expectedMatrixSize || matrix.GetLength(1) != expectedMatrixSize)
         {
@@ -762,20 +779,83 @@ public class QuantumCircuit
             throw new ArgumentException("The provided matrix is not unitary.");
         }
         
-        Gate customGate = new Gate
+        // Copied, so that the caller editing their arrays later cannot change the circuit.
+        Add(new Gate
         {
             GateType = GateType.Custom,
-            Matrix = matrix,
-            TargetQubits = qubits
-        };
-        
-        Gates.Add(customGate);
-        
-        // Enumerable.Reverse spelled out: in C# 14 `qubits.Reverse()` binds to
-        // MemoryExtensions.Reverse(Span<T>), which reverses in place and returns void.
-        ApplyGate(matrix, Enumerable.Reverse(qubits).ToArray());
+            Matrix = (Complex[,])matrix.Clone(),
+            TargetQubits = (int[])qubits.Clone()
+        });
     }
-    
+
+    /// <summary>
+    /// Appends every gate and measurement of another circuit to this one, qubit for qubit.
+    /// </summary>
+    /// <param name="circuit">
+    /// The circuit to append, which is left unchanged. It may have fewer qubits than this one.
+    /// </param>
+    /// <remarks>
+    /// Inside a <see cref="When"/> body the appended gates become conditional like any others.
+    /// </remarks>
+    /// <exception cref="ArgumentException">Thrown if the circuit has more qubits than this one.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if the circuit initializes a qubit that already has gates here.
+    /// </exception>
+    public void Append(QuantumCircuit circuit)
+    {
+        if (circuit is null) throw new ArgumentNullException(nameof(circuit));
+
+        if (circuit.QubitCount > QubitCount)
+            throw new ArgumentException(
+                $"Cannot append a {circuit.QubitCount} qubit circuit to a {QubitCount} qubit circuit.", nameof(circuit));
+
+        // Checked before anything is applied, so a failed append leaves this circuit alone.
+        foreach (var init in circuit.Initializations)
+        {
+            if (_isQubitModified[init.QubitIndex])
+                throw new InvalidOperationException(
+                    $"Cannot append a circuit that initializes qubit {init.QubitIndex}, which has already been modified.");
+        }
+
+        foreach (var init in circuit.Initializations)
+            Initialize(init.QubitIndex, init.Alpha, init.Beta, init.BasicState);
+
+        // Copied first, so that a circuit can be appended to itself.
+        foreach (Gate gate in circuit.Gates.ToArray())
+            Add(gate);
+    }
+
+    /// <summary>
+    /// Builds the circuit that undoes this one: every gate inverted, in reverse order.
+    /// </summary>
+    /// <returns>A new circuit; this one is left unchanged.</returns>
+    /// <example>
+    /// The inverse QFT:
+    /// <code>
+    /// var qft = new QuantumCircuit(3);
+    /// qft.QFT();
+    /// qc.Append(qft.Inverse());
+    /// </code>
+    /// </example>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if the circuit contains a measurement or an initialized qubit, neither of which
+    /// can be undone.
+    /// </exception>
+    public QuantumCircuit Inverse()
+    {
+        if (Initializations.Count > 0)
+            throw new InvalidOperationException(
+                "A circuit with initialized qubits cannot be inverted. Prepare the state with gates instead.");
+
+        QuantumCircuit inverse = new(QubitCount) { RandomSource = RandomSource };
+
+        foreach (Gate gate in Enumerable.Reverse(Gates))
+        foreach (Gate undo in gate.Inverse())
+            inverse.Add(undo);
+
+        return inverse;
+    }
+
     /// <summary>
     /// Returns a dictionary mapping each basis state (as a bitstring) to its corresponding 
     /// probability amplitude squared (i.e., the measurement probability).
@@ -844,44 +924,42 @@ public class QuantumCircuit
     /// <param name="matrix">The 2x2 unitary matrix representing the gate.</param>
     /// <param name="qubit">The index of the qubit to apply the gate to.</param>
     /// <param name="parameters">Angles the gate was built from, for parameterized gates.</param>
-    private void ApplySingle(GateType type, Complex[,] matrix, int qubit, params double[] parameters)
-    {
-        CheckQubit(qubit);
-
-        Gates.Add(Record(new Gate
+    private void ApplySingle(GateType type, Complex[,] matrix, int qubit, params double[] parameters) =>
+        Add(new Gate
         {
             GateType = type,
             Matrix = matrix,
             TargetQubits = [qubit],
             Parameters = parameters
-        }));
-
-        if (!ConditionHolds()) return;
-
-        ApplyGate(matrix, qubit);
-    }
+        });
 
     /// <summary>
-    /// Stamps the condition currently in force onto a gate before it is recorded.
+    /// Validates and records a gate or measurement, then runs it on the live state if the
+    /// conditions in force hold. Everything that acts on the circuit goes through here.
     /// </summary>
-    private Gate Record(Gate gate)
+    private void Add(Gate gate)
     {
-        if (_activeCondition is { } condition)
-        {
-            gate.ConditionBit = condition.Bit;
-            gate.ConditionValue = condition.Value;
-        }
+        int[] qubits = gate.ControlQubits.Concat(gate.TargetQubits).ToArray();
 
-        return gate;
+        foreach (int qubit in qubits)
+            CheckQubit(qubit);
+
+        CheckIfDifferentQubits(qubits);
+
+        if (_activeConditions.Length > 0)
+            gate = gate with { Conditions = [.._activeConditions, ..gate.Conditions] };
+
+        Gates.Add(gate);
+
+        // Marked even if the gate is skipped below: a simulated shot may still run it, and
+        // initializations are replayed before every gate.
+        foreach (int qubit in qubits)
+            _isQubitModified[qubit] = true;
+
+        Complex[] state = StateVector;
+        Simulator.Execute(gate, ref state, _classicalBits, RandomSource);
+        StateVector = state;
     }
-
-    /// <summary>
-    /// Whether the condition currently in force is satisfied by the classical bits as they
-    /// stand. Gates inside a <see cref="When"/> body are always recorded, but only applied
-    /// to the live state vector when this is true.
-    /// </summary>
-    private bool ConditionHolds() =>
-        _activeCondition is not { } condition || _classicalBits[condition.Bit] == condition.Value;
 
     /// <summary>
     /// Validates, records and applies a two-qubit controlled gate. Shared by every
@@ -893,62 +971,25 @@ public class QuantumCircuit
     /// <param name="controlQubit">The index of the control qubit.</param>
     /// <param name="parameters">Angles the gate was built from, for parameterized gates.</param>
     private void ApplyControlled(GateType type, Complex[,] matrix, int targetQubit, int controlQubit,
-        params double[] parameters)
-    {
-        CheckQubit(controlQubit);
-        CheckQubit(targetQubit);
-
-        if (targetQubit == controlQubit)
-            throw new ArgumentException("Every gate argument must be a different Qubit");
-
-        Gates.Add(Record(new Gate
+        params double[] parameters) =>
+        Add(new Gate
         {
             GateType = type,
             Matrix = matrix,
             TargetQubits = [targetQubit],
             ControlQubits = [controlQubit],
             Parameters = parameters
-        }));
-
-        if (!ConditionHolds()) return;
-
-        StateVector = QuantumMath.ApplyControlledSingleQubitGate(
-            StateVector, QuantumMath.ControlledCore(matrix), targetQubit, controlQubit);
-
-        _isQubitModified[targetQubit] = true;
-        _isQubitModified[controlQubit] = true;
-    }
+        });
 
     /// <summary>
-    /// Applies a single-qubit gate given by a unitary matrix to the specified qubit.
+    /// Checks that a multi-controlled gate was given at least one control qubit.
     /// </summary>
-    /// <param name="matrix">The 2x2 unitary matrix representing the gate.</param>
-    /// <param name="targetQubit">The index of the qubit to which the gate is applied.</param>
-    private void ApplyGate(Complex[,] matrix, int targetQubit)
+    private static void CheckHasControls(int[] controlQubits)
     {
-        StateVector = QuantumMath.ApplySingleQubitGate(StateVector, matrix, targetQubit);
-        
-        _isQubitModified[targetQubit] = true;
-    }
+        if (controlQubits is null) throw new ArgumentNullException(nameof(controlQubits));
 
-    /// <summary>
-    /// Applies a multi-qubit gate given by a unitary matrix to the specified qubits.
-    /// </summary>
-    /// <param name="matrix">The unitary matrix representing the multi-qubit gate.</param>
-    /// <param name="targetQubits">An array of indices representing the target qubits.</param>
-    private void ApplyGate(Complex[,] matrix, int[] targetQubits)
-    {
-        if (QubitCount < targetQubits.Length)
-        {
-            throw new InvalidOperationException($"You cannot apply {targetQubits.Length} qubit gate to {QubitCount} qubit circuit.");    
-        }
-        
-        CheckIfDifferentQubits(targetQubits);
-        
-        StateVector = QuantumMath.ApplyMultiQubitGate(StateVector, matrix, targetQubits);
-
-        foreach (var qubit in targetQubits)
-            _isQubitModified[qubit] = true;
+        if (controlQubits.Length == 0)
+            throw new ArgumentException("At least one control qubit is required.", nameof(controlQubits));
     }
 
     /// <summary>
