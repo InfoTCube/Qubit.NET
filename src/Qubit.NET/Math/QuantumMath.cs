@@ -1,4 +1,5 @@
 using System.Numerics;
+using Qubit.NET.Gates;
 using Qubit.NET.Utilities;
 
 namespace Qubit.NET.Math;
@@ -21,6 +22,45 @@ internal static class QuantumMath
     /// thread pool overhead outweighs the work, so roughly 16 qubits.
     /// </summary>
     private const int ParallelThreshold = 1 << 16;
+
+    /// <summary>
+    /// Applies a recorded unitary gate to a state vector, which may be modified in place.
+    /// </summary>
+    /// <param name="state">The current full quantum state vector.</param>
+    /// <param name="gate">The gate to apply. Its conditions are not looked at here.</param>
+    /// <returns>The updated quantum state vector.</returns>
+    internal static Complex[] ApplyGate(Complex[] state, Gate gate)
+    {
+        Complex[,] matrix = gate.Matrix
+                            ?? throw new InvalidOperationException($"Gate {gate.GateType} has no matrix.");
+
+        if (gate.TargetQubits.Length == 1)
+        {
+            return gate.ControlQubits.Length == 0
+                ? ApplySingleQubitGate(state, matrix, gate.TargetQubits[0])
+                : ApplyControlledSingleQubitGate(state, ControlledCore(matrix), gate.TargetQubits[0], gate.ControlQubits);
+        }
+
+        // Matrices are written with controls first and the first target most significant,
+        // while ApplyMultiQubitGate takes the least significant qubit first.
+        return ApplyMultiQubitGate(state, matrix,
+            Enumerable.Reverse(gate.TargetQubits).Concat(gate.ControlQubits).ToArray());
+    }
+
+    /// <summary>
+    /// The conjugate transpose of a matrix, which for a unitary matrix is its inverse.
+    /// </summary>
+    internal static Complex[,] Adjoint(Complex[,] matrix)
+    {
+        int rows = matrix.GetLength(0), cols = matrix.GetLength(1);
+        Complex[,] adjoint = new Complex[cols, rows];
+
+        for (int i = 0; i < rows; i++)
+        for (int j = 0; j < cols; j++)
+            adjoint[j, i] = Complex.Conjugate(matrix[i, j]);
+
+        return adjoint;
+    }
 
     /// <summary>
     /// Applies a single-qubit gate to a specific qubit in a multi-qubit state vector.
@@ -83,7 +123,7 @@ internal static class QuantumMath
     /// </summary>
     /// <param name="gate">
     /// A controlled gate matrix, which by construction is the identity everywhere except
-    /// its trailing 2x2 block.
+    /// its trailing 2x2 block. A bare 2x2 operator is returned unchanged.
     /// </param>
     /// <returns>The 2x2 operator applied when every control qubit is set.</returns>
     internal static Complex[,] ControlledCore(Complex[,] gate)
@@ -250,45 +290,103 @@ internal static class QuantumMath
     }
     
     /// <summary>
-    /// Samples a measurement from the quantum state vector for a multi-qubit system. More efficient then partial measurment
+    /// Outcomes less likely than this are rounding noise and are never sampled.
     /// </summary>
-    /// <param name="state">The current quantum state vector.</param>
-    /// <param name="rand">Source of random numbers, can be psuedo, true random or custom.</param>
-    /// <returns>The measured state as a bitstring, represented as an integer.</returns>
-    internal static int SampleMeasurement(Complex[] state, IRandomSource rand)
+    private const double NegligibleProbability = 1e-24;
+
+    /// <summary>
+    /// Reads the given qubits out of a basis state index, first listed qubit most significant.
+    /// </summary>
+    internal static int PackBits(int basisState, int[] qubits)
     {
-        double totalProbability = 0.0;
-        double[] probabilities = new double[state.Length];
+        int packed = 0;
 
-        // Calculate the probability for each basis state
-        for (int i = 0; i < state.Length; i++)
-        {
-            probabilities[i] = state[i].Real * state[i].Real + state[i].Imaginary * state[i].Imaginary;
-            totalProbability += probabilities[i];
-        }
+        foreach (int qubit in qubits)
+            packed = (packed << 1) | ((basisState >> qubit) & 1);
 
-        // Normalize the probabilities
-        for (int i = 0; i < state.Length; i++)
-        {
-            probabilities[i] /= totalProbability;
-        }
-    
-        // Generate a random number and pick the state based on probability
-        double randomValue = rand.NextDouble();
-        double cumulativeProbability = 0.0;
-
-        for (int i = 0; i < state.Length; i++)
-        {
-            cumulativeProbability += probabilities[i];
-            if (randomValue <= cumulativeProbability)
-            {
-                return i; // This index corresponds to the measured basis state
-            }
-        }
-
-        return state.Length - 1; // Return last index if something goes wrong
+        return packed;
     }
-    
+
+    /// <summary>
+    /// Whether the qubits are the whole register, highest first, so that a packed outcome is
+    /// simply the basis state index.
+    /// </summary>
+    private static bool IsWholeRegister(Complex[] state, int[] qubits)
+    {
+        if (1 << qubits.Length != state.Length) return false;
+
+        for (int i = 0; i < qubits.Length; i++)
+        {
+            if (qubits[i] != qubits.Length - 1 - i) return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The running total of outcome probabilities for a measurement, ready for
+    /// <see cref="SampleOutcome"/>. Reusable for any number of samples of the same state.
+    /// </summary>
+    /// <param name="state">The quantum state vector to measure.</param>
+    /// <param name="measuredQubits">Qubits to measure; the first is the outcome's most significant bit.</param>
+    /// <returns>Entry i is the total probability of outcomes 0 to i.</returns>
+    internal static double[] CumulativeProbabilities(Complex[] state, int[] measuredQubits)
+    {
+        bool wholeRegister = IsWholeRegister(state, measuredQubits);
+        double[] probabilities = new double[1 << measuredQubits.Length];
+
+        for (int i = 0; i < state.Length; i++)
+        {
+            probabilities[wholeRegister ? i : PackBits(i, measuredQubits)] +=
+                state[i].Real * state[i].Real + state[i].Imaginary * state[i].Imaginary;
+        }
+
+        double total = 0;
+
+        for (int i = 0; i < probabilities.Length; i++)
+        {
+            if (probabilities[i] > NegligibleProbability) total += probabilities[i];
+            probabilities[i] = total;
+        }
+
+        return probabilities;
+    }
+
+    /// <summary>
+    /// Draws one measurement outcome.
+    /// </summary>
+    /// <param name="cumulative">Running totals from <see cref="CumulativeProbabilities"/>.</param>
+    /// <param name="rand">Source of random numbers, can be pseudo, true random or custom.</param>
+    /// <returns>The outcome, which always has a nonzero probability.</returns>
+    internal static int SampleOutcome(double[] cumulative, IRandomSource rand)
+    {
+        double total = cumulative[cumulative.Length - 1];
+        double roll = rand.NextDouble() * total;
+
+        // Binary search for the first outcome whose running total exceeds the roll. An
+        // impossible outcome repeats the previous total, so it can never be first. Reaching
+        // the total also counts, so a source that returns 1.0 gets the last possible outcome.
+        int low = 0, high = cumulative.Length - 1;
+
+        while (low < high)
+        {
+            int middle = low + (high - low) / 2;
+
+            if (cumulative[middle] > roll || cumulative[middle] >= total) high = middle;
+            else low = middle + 1;
+        }
+
+        return low;
+    }
+
+    /// <summary>
+    /// Collapses the state to a measured outcome.
+    /// </summary>
+    internal static Complex[] Collapse(Complex[] state, int[] measuredQubits, int outcome) =>
+        IsWholeRegister(state, measuredQubits)
+            ? CollapseToState(state, outcome)
+            : CollapseToPartialMeasurement(state, measuredQubits, outcome);
+
     /// <summary>
     /// Collapses the quantum state to a single basis state based on the measured result.
     /// After measurement, all states except the measured state are set to zero, and the measured state is set to 1.
@@ -305,71 +403,6 @@ internal static class QuantumMath
         collapsedState[result] = Complex.One;
         
         return collapsedState;
-    }
-    
-    /// <summary>
-    /// Samples a measurement result from a subset of qubits in a quantum state vector (partial measurement).
-    /// The method computes the probabilities of all possible outcomes on the measured qubits and returns
-    /// a randomly chosen outcome based on those probabilities.
-    /// </summary>
-    /// <param name="state">The current quantum state vector of the entire system.</param>
-    /// <param name="measuredQubits">
-    /// Array of qubit indices to be measured. The result's bit order corresponds to the order of indices in this array.
-    /// </param>
-    /// <param name="rand">Source of random numbers, can be psuedo, true random or custom.</param>
-    /// <returns>
-    /// An integer representing the measurement outcome, encoded as a bitstring ordered according to <paramref name="measuredQubits"/>.
-    /// </returns>
-    internal static int SamplePartialMeasurement(Complex[] state, int[] measuredQubits, IRandomSource rand)
-    {
-        int outcomeCount = 1 << measuredQubits.Length;
-        double[] outcomeProbabilities = new double[outcomeCount];
-        double totalProbability = 0.0;
-
-        // Precompute bit shifts for each measured qubit (bit order: highest index -> lowest)
-        int[] bitShifts = new int[measuredQubits.Length];
-        for (int j = 0; j < measuredQubits.Length; j++)
-        {
-            bitShifts[j] = measuredQubits.Length - 1 - j;
-        }
-
-        for (int i = 0; i < state.Length; i++)
-        {
-            int partialMeasurement = 0;
-            for (int bit = 0; bit < measuredQubits.Length; bit++)
-            {
-                // Extract bit value of qubit measuredQubits[bit] in index i
-                if (((i >> measuredQubits[bit]) & 1) != 0)
-                {
-                    partialMeasurement |= (1 << bitShifts[bit]);
-                }
-            }
-
-            double prob = state[i].Real * state[i].Real + state[i].Imaginary * state[i].Imaginary;
-            outcomeProbabilities[partialMeasurement] += prob;
-            totalProbability += prob;
-        }
-
-        // Normalize
-        for (int i = 0; i < outcomeCount; i++)
-        {
-            outcomeProbabilities[i] /= totalProbability;
-        }
-
-        // Sample
-        double randomValue = rand.NextDouble();
-        double cumulative = 0.0;
-
-        for (int i = 0; i < outcomeCount; i++)
-        {
-            cumulative += outcomeProbabilities[i];
-            if (randomValue <= cumulative)
-            {
-                return i;
-            }
-        }
-
-        return outcomeCount - 1;
     }
     
     /// <summary>
@@ -390,15 +423,7 @@ internal static class QuantumMath
 
         for (int i = 0; i < state.Length; i++)
         {
-            int extracted = 0;
-            for (int bit = 0; bit < measuredQubits.Length; bit++)
-            {
-                int qubitIndex = measuredQubits[bit];
-                int bitValue = (i >> qubitIndex) & 1;
-                extracted |= (bitValue << (measuredQubits.Length - 1 - bit));
-            }
-
-            if (extracted == result)
+            if (PackBits(i, measuredQubits) == result)
             {
                 collapsed[i] = state[i];
                 normSquared += state[i].Magnitude * state[i].Magnitude;
@@ -419,6 +444,69 @@ internal static class QuantumMath
     }
     
     /// <summary>
+    /// The squared singular values of a matrix, in no particular order.
+    /// </summary>
+    /// <param name="rows">The matrix, one array per row. Overwritten.</param>
+    /// <remarks>
+    /// One-sided Jacobi: rotates pairs of rows until all are orthogonal, at which point the
+    /// squared row lengths are the answer.
+    /// </remarks>
+    internal static double[] SquaredSingularValues(Complex[][] rows)
+    {
+        const double orthogonal = 1e-14;
+        const int maxSweeps = 60;   // convergence is quadratic; about ten is typical
+
+        bool rotated = true;
+
+        for (int sweep = 0; rotated && sweep < maxSweeps; sweep++)
+        {
+            rotated = false;
+
+            for (int p = 0; p < rows.Length; p++)
+            for (int q = p + 1; q < rows.Length; q++)
+            {
+                Complex[] a = rows[p], b = rows[q];
+                Complex overlap = Complex.Zero;
+
+                for (int k = 0; k < a.Length; k++)
+                    overlap += Complex.Conjugate(a[k]) * b[k];
+
+                double size = overlap.Magnitude;
+
+                if (size <= orthogonal) continue;
+
+                rotated = true;
+
+                double zeta = (SquaredLength(b) - SquaredLength(a)) / (2 * size);
+                double tan = (zeta < 0 ? -1 : 1) / (System.Math.Abs(zeta) + System.Math.Sqrt(1 + zeta * zeta));
+                double cos = 1 / System.Math.Sqrt(1 + tan * tan);
+                double sin = cos * tan;
+                Complex unphase = Complex.Conjugate(overlap) / size;
+
+                for (int k = 0; k < a.Length; k++)
+                {
+                    Complex x = a[k], y = unphase * b[k];
+
+                    a[k] = cos * x - sin * y;
+                    b[k] = sin * x + cos * y;
+                }
+            }
+        }
+
+        return rows.Select(SquaredLength).ToArray();
+    }
+
+    private static double SquaredLength(Complex[] vector)
+    {
+        double sum = 0;
+
+        foreach (Complex c in vector)
+            sum += c.Real * c.Real + c.Imaginary * c.Imaginary;
+
+        return sum;
+    }
+
+    /// <summary>
     /// Determines whether a given complex matrix is unitary.
     /// </summary>
     /// <param name="matrix">
@@ -437,14 +525,7 @@ internal static class QuantumMath
             return false;
 
         // Step 1: Calculate the conjugate transpose (A†) of the matrix
-        Complex[,] conjugateTranspose = new Complex[rows, cols];
-        for (int i = 0; i < rows; i++)
-        {
-            for (int j = 0; j < cols; j++)
-            {
-                conjugateTranspose[i, j] = Complex.Conjugate(matrix[j, i]);
-            }
-        }
+        Complex[,] conjugateTranspose = Adjoint(matrix);
 
         // Step 2: Multiply the matrix by its conjugate transpose (A * A†)
         Complex[,] result = new Complex[rows, cols];

@@ -108,11 +108,13 @@ qc = QuantumCircuit.from_qasm_file("bell.qasm")
 
 ## What else is in the box
 
-- **27 gates** — Pauli, Hadamard, phase, √X/√Y/√Z, rotations, U3, controlled forms, Toffoli, Fredkin, and your own unitary matrices
+- **30 gates** — Pauli, Hadamard, phase, √X/√Y/√Z, rotations, U3, controlled and multi-controlled forms, Toffoli, Fredkin, and your own unitary matrices
 - **Mid-circuit measurement and classical feedforward** — `MeasureInto` and `When`, enough for teleportation and error correction
+- **Circuit composition** — `Append` and `Inverse`
+- **Entanglement entropy** between any subset of qubits and the rest
 - **Partial measurement** of any subset of qubits
-- **Pluggable randomness** via `IRandomSource` — seed it for reproducible tests, or plug in a quantum RNG
-- **In-place simulation** — a 20-qubit GHZ chain runs in 34 ms and allocates one state vector, not one per gate
+- **Pluggable randomness** via `IRandomSource` — `new PseudoRandomSource(42)` for reproducible runs, or plug in a quantum RNG
+- **In-place simulation** — a 20-qubit GHZ chain runs in about 40 ms and allocates one state vector, not one per gate
 
 Up to 26 qubits; memory is the limit, since the state vector holds 2ⁿ complex amplitudes
 (20 qubits ≈ 16 MB, 24 ≈ 256 MB).

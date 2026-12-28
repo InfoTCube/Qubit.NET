@@ -10,7 +10,8 @@ public static class Algorithms
     /// </summary>
     /// <param name="circuit">The circuit to append to.</param>
     /// <param name="qubits">
-    /// The qubits to transform, most significant first. Defaults to the whole register.
+    /// The qubits to transform, most significant first. Defaults to the whole register with
+    /// qubit 0 least significant, matching the bitstrings used everywhere else.
     /// </param>
     /// <remarks>
     /// The QFT is the engine behind Shor's algorithm and quantum phase estimation. This is
@@ -20,7 +21,7 @@ public static class Algorithms
     public static void QFT(this QuantumCircuit circuit, params int[] qubits)
     {
         int[] targets = qubits.Length == 0
-            ? Enumerable.Range(0, circuit.QubitCount).ToArray()
+            ? Enumerable.Range(0, circuit.QubitCount).Reverse().ToArray()
             : qubits;
 
         int n = targets.Length;
@@ -34,7 +35,7 @@ public static class Algorithms
                 // Controlled phase of pi / 2^(j - i), the defining rotation of the QFT.
                 double angle = System.Math.PI / (1 << (j - i));
 
-                circuit.CRz(targets[j], targets[i], angle);
+                circuit.CP(targets[j], targets[i], angle);
             }
         }
 
@@ -150,40 +151,15 @@ public static class Algorithms
         }
 
         // Multi-controlled Z over every qubit, phase-flipping only |11...1>.
-        MultiControlledZ(qc, qubits);
+        if (qubits == 1)
+            qc.Z(0);
+        else
+            qc.MCZ(Enumerable.Range(0, qubits - 1).ToArray(), qubits - 1);
 
         for (int q = 0; q < qubits; q++)
         {
             qc.X(q);
             qc.H(q);
-        }
-    }
-
-    /// <summary>
-    /// Flips the phase of the all-ones state across <paramref name="qubits"/> qubits.
-    /// </summary>
-    private static void MultiControlledZ(QuantumCircuit qc, int qubits)
-    {
-        int last = qubits - 1;
-
-        switch (qubits)
-        {
-            case 1:
-                qc.Z(0);
-                break;
-            case 2:
-                qc.CZ(0, 1);
-                break;
-            case 3:
-                // H-CCX-H turns a Toffoli into a controlled-controlled-Z.
-                qc.H(last);
-                qc.Toffoli(0, 1, last);
-                qc.H(last);
-                break;
-            default:
-                throw new NotSupportedException(
-                    "Multi-controlled Z is implemented for up to 3 qubits. Supply your own "
-                    + "diffusion oracle for wider searches.");
         }
     }
 

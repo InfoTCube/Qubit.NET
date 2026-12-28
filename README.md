@@ -42,7 +42,7 @@ Debug.Log(QuantumGates.Format(QuantumGates.H)); // instead of QuantumGates.Print
 ## 🚀 Quick Start
 
 ```csharp
-using Qubit.Net;
+using Qubit.NET;
 
 //qubits are created in 0 state
 var qc = new QuantumCircuit(2);
@@ -97,7 +97,7 @@ qc.Initialize(0, new Complex(1 / Math.Sqrt(2), 0), new Complex(0, 1 / Math.Sqrt(
 
 > ⚠️ The state must be normalized — `|α|² + |β|² = 1` — or an `ArgumentException` is thrown.
 
-> ⚠️ Initialization can only be done **before any gate is applied** to that qubit.  
+> ⚠️ Initialization can only be done **before any gate or measurement is applied** to that qubit.  
 > This is internally tracked using a private `_isQubitModified` array.
 
 ---
@@ -144,6 +144,7 @@ qc.X(1);
 | `CRy(c, t, θ)`       | Controlled-Ry gate          |
 | `CRz(c, t, θ)`       | Controlled-Rz gate          |
 | `CU3(c, t, θ, φ, λ)` | Controlled-U3 gate          |
+| `CP(c, t, λ)`        | Controlled phase gate       |
 | `SWAP(q1, q2)`       | SWAP gate (exchanges qubits)|
 
 ```csharp
@@ -160,6 +161,17 @@ qc.CNOT(0, 1);
 ```csharp
 qc.Toffoli(0, 1, 2);
 qc.Fredkin(0, 1, 2);
+```
+
+#### ✅ Multi-Controlled Gates
+
+| Method             | Description                                      |
+|--------------------|--------------------------------------------------|
+| `MCX(controls, t)` | Flips the target if every control is `\|1⟩`      |
+| `MCZ(controls, t)` | Flips the phase if every control and the target are `\|1⟩` |
+
+```csharp
+qc.MCX([0, 1, 2], 3);
 ```
 
 #### ✅ Custom Gate Support
@@ -181,6 +193,22 @@ var cx = new Complex[,]
 
 qc.Custom(cx, 0, 1);
 ```
+
+---
+
+### 🔁 Composing circuits
+
+`Append` adds another circuit's gates to this one, and `Inverse` builds the circuit that
+undoes it. Together they give you the inverse QFT, and with it phase estimation:
+
+```csharp
+var qft = new QuantumCircuit(3);
+qft.QFT();
+
+qc.Append(qft.Inverse());
+```
+
+Circuits containing measurements or initialized qubits cannot be inverted.
 
 ---
 
@@ -237,7 +265,8 @@ qc.When(classicalBit: 0, value: 1, c => c.X(2));   // X(2) runs only if bit 0 ca
 ```
 
 Conditional gates are always *recorded*, so `Simulator.Run` re-evaluates the condition on
-every shot against that shot's own outcomes.
+every shot against that shot's own outcomes. Nested `When` bodies run only if every enclosing
+condition holds.
 
 Quantum teleportation in full:
 
@@ -286,6 +315,12 @@ QuantumCircuit qc = new QuantumCircuit(2);
 qc.RandomSource = new FixedRandomSource();
 ```
 
+For reproducible runs, seed the default generator:
+
+```csharp
+qc.RandomSource = new PseudoRandomSource(42);
+```
+
 ### 🧪 Built-in algorithms
 
 ```csharp
@@ -326,23 +361,28 @@ OPENQASM 2.0;
 include "qelib1.inc";
 
 qreg q[3];
-creg c[3];
+creg c0[1];
+creg c1[1];
+creg c2[1];
 
 ry(0.9) q[0];
 h q[1];
 cx q[1],q[2];
 cx q[0],q[1];
 h q[0];
-measure q[0] -> c[0];
-measure q[1] -> c[1];
-if (c[1]==1) x q[2];
-if (c[0]==1) z q[2];
+measure q[0] -> c0[0];
+measure q[1] -> c1[0];
+if (c1==1) x q[2];
+if (c0==1) z q[2];
 ```
 
 ```python
 # Qiskit
 qc = QuantumCircuit.from_qasm_file("teleport.qasm")
 ```
+
+OpenQASM 2.0 conditions compare a whole register, so circuits using `When` export one
+register per classical bit. All others export a single `creg c[n]`.
 
 ---
 
@@ -354,6 +394,7 @@ using Qubit.NET.Visualization;
 var (x, y, z) = qc.BlochVector(0);   // Bloch sphere coordinates — drive a Unity gizmo
 qc.QubitProbability(0);              // P(qubit 0 = |1>), tracing out the rest
 Console.WriteLine(qc.ToHistogram()); // ASCII bar chart of outcome probabilities
+qc.EntanglementEntropy(0, 1);        // bits of entanglement between qubits 0, 1 and the rest
 ```
 
 A qubit entangled with others sits inside the sphere — maximally entangled means the
@@ -368,11 +409,11 @@ gates you apply, and gate application is parallelized above ~16 qubits.
 
 | Circuit                    | 16 qubits | 20 qubits | 22 qubits |
 |----------------------------|----------:|----------:|----------:|
-| Hadamard on every qubit    |    2.4 ms |     36 ms |    147 ms |
-| GHZ (H + CNOT chain)       |    2.3 ms |     34 ms |    142 ms |
-| Measure all qubits         |    2.7 ms |     44 ms |    188 ms |
+| Hadamard on every qubit    |    2.2 ms |     38 ms |    146 ms |
+| GHZ (H + CNOT chain)       |    1.9 ms |     39 ms |    151 ms |
+| Measure all qubits         |    3.1 ms |     50 ms |    187 ms |
 
-<sub>BenchmarkDotNet, .NET 10, Ryzen desktop. Reproduce with
+<sub>BenchmarkDotNet, .NET 10, AMD Ryzen 5 PRO 4650U. Reproduce with
 `dotnet run -c Release --project benchmarks/Qubit.NET.Benchmarks`.</sub>
 
 Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 16 bytes each:
@@ -392,10 +433,10 @@ Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 1
 - [x] Mid-circuit measurement and classical feedforward
 - [x] Bloch sphere coordinates and probability histograms
 - [x] Built-in algorithms (Grover, Deutsch–Jozsa, Bernstein–Vazirani, QFT, teleportation)
+- [x] Entanglement entropy measurements
+- [x] Multi-controlled gates and circuit inverses
 - [ ] Noise simulation (decoherence, damping)
-- [ ] Entanglement entropy measurements
 - [ ] QASM import
-- [ ] Multi-controlled gates and circuit inverses
 
 ---
 

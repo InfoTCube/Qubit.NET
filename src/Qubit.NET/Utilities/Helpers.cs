@@ -88,6 +88,7 @@ internal static class Helpers
             GateType.CRy => ["@", "Ry"],
             GateType.CRz => ["@", "Rz"],
             GateType.CU3 => ["@", "U3"],
+            GateType.CP => ["@", "P"],
             GateType.SWAP => ["X", "X"],
             // Order matches the drawer's controls-then-targets iteration: two controls, one target.
             GateType.Toffoli => ["@", "@", "+"],

@@ -82,8 +82,8 @@ public class ExportTests
 
         string qasm = qc.ToQasm();
 
-        Assert.Contains("if (c[1]==1) x q[2];", qasm);
-        Assert.Contains("if (c[0]==1) z q[2];", qasm);
+        Assert.Contains("if (c1==1) x q[2];", qasm);
+        Assert.Contains("if (c0==1) z q[2];", qasm);
     }
 
     [Fact]
@@ -121,14 +121,15 @@ public class ExportTests
         qc.CNOT(0, 1); qc.CY(0, 1); qc.CZ(0, 1); qc.CH(0, 1);
         qc.CRx(0, 1, 0.1); qc.CRy(0, 1, 0.1); qc.CRz(0, 1, 0.1); qc.CU3(0, 1, 0.1, 0.2, 0.3);
         qc.SWAP(0, 1); qc.Toffoli(0, 1, 2); qc.Fredkin(0, 1, 2);
+        qc.CP(0, 1, 0.1);
         qc.Measure();
 
         string qasm = qc.ToQasm();
 
         // Nothing was dropped or commented out: 4 header lines (version, include, qreg,
-        // creg) + 27 gates + one measure statement per qubit.
+        // creg) + 28 gates + one measure statement per qubit.
         Assert.DoesNotContain("//", qasm);
-        Assert.Equal(4 + 27 + 3, qasm.Split('\n').Count(l => l.TrimEnd().EndsWith(';')));
+        Assert.Equal(4 + 28 + 3, qasm.Split('\n').Count(l => l.TrimEnd().EndsWith(";")));
     }
 
     [Fact]

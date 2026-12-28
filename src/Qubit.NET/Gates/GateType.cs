@@ -34,5 +34,8 @@ internal enum GateType
     Toffoli,
     Fredkin,
     Custom,
-    Measure
+    Measure,
+    CP,
+    MCX,
+    MCZ
 }

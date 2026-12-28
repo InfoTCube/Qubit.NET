@@ -136,7 +136,23 @@ public class AlgorithmTests
         Assert.Throws<ArgumentNullException>(() => Algorithms.BernsteinVazirani(null!));
     }
 
-    [Fact]
-    public void Grover_over_more_than_three_qubits_reports_the_limit() =>
-        Assert.Throws<NotSupportedException>(() => Algorithms.Grover(4, c => c.Z(0)));
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    public void Grover_searches_registers_of_any_size(int qubits)
+    {
+        int last = qubits - 1;
+
+        QuantumCircuit qc = Algorithms.Grover(qubits, c =>
+        {
+            if (qubits == 1) c.Z(0);
+            else c.MCZ(Enumerable.Range(0, last).ToArray(), last);
+        });
+
+        // A single qubit is the known degenerate case: the success rate stays at 1/2.
+        double found = qc.GetProbabilities()[new string('1', qubits)];
+        Assert.True(found > (qubits == 1 ? 0.49 : 0.95), $"P(marked) = {found}");
+    }
 }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Qubit.NET.Math;
 
 namespace Qubit.NET.Gates;
 
@@ -7,7 +8,7 @@ namespace Qubit.NET.Gates;
 /// Encapsulates the gate type, matrix representation, target qubits,
 /// and optional control qubits for controlled operations.
 /// </summary>
-internal class Gate
+internal sealed record Gate
 {
     public GateType GateType { get; set; }
 
@@ -24,15 +25,10 @@ internal class Gate
     public int[] ControlQubits { get; set; } = [];
 
     /// <summary>
-    /// Classical bit this gate is conditioned on, or null if it always runs.
-    /// Set by <see cref="QuantumCircuit.When"/> to express classical feedforward.
+    /// Classical bits this gate is conditioned on and the value each must hold, empty if it
+    /// always runs. Nested <see cref="QuantumCircuit.When"/> bodies contribute one entry each.
     /// </summary>
-    public int? ConditionBit { get; set; }
-
-    /// <summary>
-    /// Value <see cref="ConditionBit"/> must hold for the gate to run.
-    /// </summary>
-    public int ConditionValue { get; set; }
+    public (int Bit, int Value)[] Conditions { get; set; } = [];
 
     /// <summary>
     /// For measurement gates, the classical bit each measured qubit writes into,
@@ -45,4 +41,39 @@ internal class Gate
     /// recovering them from the matrix afterwards is lossy around wrapping and sign.
     /// </summary>
     public double[] Parameters { get; set; } = [];
+
+    /// <summary>Whether every condition is satisfied by the given classical bits.</summary>
+    public bool ConditionsHold(int[] classicalBits) =>
+        Conditions.All(c => classicalBits[c.Bit] == c.Value);
+
+    /// <summary>
+    /// The gates that undo this one. Always built from named gates where the original was,
+    /// so an inverted circuit can still be drawn and exported.
+    /// </summary>
+    public Gate[] Inverse() => GateType switch
+    {
+        // There is no named inverse for these, but SX * SX = X, so SX * X undoes SX exactly.
+        GateType.SX => [this, this with { GateType = GateType.X, Matrix = QuantumGates.X }],
+        GateType.SY => [this, this with { GateType = GateType.Y, Matrix = QuantumGates.Y }],
+        GateType.Measure => throw new InvalidOperationException("A measurement cannot be inverted."),
+        _ =>
+        [
+            this with
+            {
+                GateType = GateType switch
+                {
+                    GateType.S or GateType.SZ => GateType.Sdag,
+                    GateType.Sdag => GateType.S,
+                    GateType.T => GateType.Tdag,
+                    GateType.Tdag => GateType.T,
+                    _ => GateType
+                },
+                Matrix = QuantumMath.Adjoint(Matrix!),
+                // U3(theta, phi, lambda) inverts to U3(-theta, -lambda, -phi).
+                Parameters = Parameters.Length == 3
+                    ? [-Parameters[0], -Parameters[2], -Parameters[1]]
+                    : Parameters.Select(angle => -angle).ToArray()
+            }
+        ]
+    };
 }
