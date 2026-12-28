@@ -551,7 +551,7 @@ internal static class QuantumMath
             {
                 Complex expected = i == j ? Complex.One : Complex.Zero;
 
-                if (Complex.Abs(result[i, j] - expected) > Tolerance)
+                if (!(Complex.Abs(result[i, j] - expected) <= Tolerance)) // written so that NaN fails
                     return false;
             }
         }

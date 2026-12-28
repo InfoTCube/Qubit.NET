@@ -237,6 +237,19 @@ public class QuantumCircuit
     }
 
     /// <summary>
+    /// Forces a single qubit back to |0⟩ mid-circuit, leaving the gates recorded so far and the
+    /// classical bits alone. To clear the whole circuit, use <see cref="Reset()"/>.
+    /// </summary>
+    /// <param name="qubit">The index of the qubit to reset.</param>
+    /// <remarks>
+    /// Works like measuring the qubit, discarding the outcome, and flipping it if it was 1, so
+    /// qubits entangled with it collapse at random. Can be used inside <see cref="When"/>.
+    /// </remarks>
+    /// <exception cref="QubitIndexOutOfRangeException">Thrown if the qubit index is out of range.</exception>
+    public void Reset(int qubit) =>
+        Add(new Gate { GateType = GateType.Reset, TargetQubits = [qubit] });
+
+    /// <summary>
     /// Initializes the specified qubit to a predefined basis state: |0⟩, |1⟩, |+⟩, or |−⟩.
     /// This operation modifies the quantum state to reflect the chosen single-qubit state.
     /// </summary>
@@ -305,7 +318,7 @@ public class QuantumCircuit
         double normSquared = alpha.Real * alpha.Real + alpha.Imaginary * alpha.Imaginary
                              + beta.Real * beta.Real + beta.Imaginary * beta.Imaginary;
 
-        if (System.Math.Abs(normSquared - 1.0) > QuantumMath.Tolerance)
+        if (!(System.Math.Abs(normSquared - 1.0) <= QuantumMath.Tolerance)) // written so that NaN fails
             throw new ArgumentException(
                 $"A qubit state must be normalized: |alpha|^2 + |beta|^2 must equal 1, but was {normSquared}.");
 
@@ -838,7 +851,7 @@ public class QuantumCircuit
     /// </code>
     /// </example>
     /// <exception cref="InvalidOperationException">
-    /// Thrown if the circuit contains a measurement or an initialized qubit, neither of which
+    /// Thrown if the circuit contains a measurement, a qubit reset or an initialized qubit, none of which
     /// can be undone.
     /// </exception>
     public QuantumCircuit Inverse()
@@ -945,6 +958,10 @@ public class QuantumCircuit
             CheckQubit(qubit);
 
         CheckIfDifferentQubits(qubits);
+
+        // One such angle would turn the whole state into NaN.
+        if (gate.Parameters.Any(p => double.IsNaN(p) || double.IsInfinity(p)))
+            throw new ArgumentException($"Gate {gate.GateType} needs finite angles.");
 
         if (_activeConditions.Length > 0)
             gate = gate with { Conditions = [.._activeConditions, ..gate.Conditions] };

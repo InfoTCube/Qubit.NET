@@ -138,6 +138,7 @@ public class Release110Tests
                 void Step(QuantumCircuit c)
                 {
                     if (random.Next(4) != 0) RandomGate(c, random);
+                    else if (random.Next(4) == 0) c.Reset(q[0]);
                     else live.Add(random.Next(2) == 0
                         ? c.MeasureInto(q[0], q[1]).ToString()
                         : c.Measure(q.Take(random.Next(1, 5)).ToArray()));

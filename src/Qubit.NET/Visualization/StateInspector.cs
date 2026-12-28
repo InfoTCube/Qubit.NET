@@ -24,7 +24,7 @@ public static class StateInspector
     /// <example>
     /// <code>
     /// var (x, y, z) = qc.BlochVector(0);
-    /// arrow.transform.localPosition = new Vector3((float)x, (float)y, (float)z); // Unity
+    /// arrow.transform.localPosition = new Vector3((float)x, (float)z, (float)y); // Unity: Y is up
     /// </code>
     /// </example>
     public static (double X, double Y, double Z) BlochVector(this QuantumCircuit circuit, int qubit)
@@ -33,9 +33,9 @@ public static class StateInspector
             throw new ArgumentOutOfRangeException(nameof(qubit), qubit,
                 $"Qubit index must be between [0 and {circuit.QubitCount})");
 
-        // Reduced density matrix of the qubit: rho01 is the coherence, and the populations
+        // Reduced density matrix of the qubit: rho10 is the coherence, and the populations
         // give the z component.
-        Complex rho01 = Complex.Zero;
+        Complex rho10 = Complex.Zero;
         double rho00 = 0, rho11 = 0;
 
         int mask = 1 << qubit;
@@ -50,10 +50,10 @@ public static class StateInspector
 
             rho00 += a.Real * a.Real + a.Imaginary * a.Imaginary;
             rho11 += b.Real * b.Real + b.Imaginary * b.Imaginary;
-            rho01 += a * Complex.Conjugate(b);
+            rho10 += Complex.Conjugate(a) * b;
         }
 
-        return (2 * rho01.Real, 2 * rho01.Imaginary, rho00 - rho11);
+        return (2 * rho10.Real, 2 * rho10.Imaginary, rho00 - rho11);
     }
 
     /// <summary>
@@ -80,6 +80,69 @@ public static class StateInspector
         }
 
         return one;
+    }
+
+    /// <summary>
+    /// The exact expectation value of a product of Pauli operators, one per qubit.
+    /// </summary>
+    /// <param name="circuit">The circuit to inspect. Its state is not changed.</param>
+    /// <param name="paulis">
+    /// One of I, X, Y or Z per qubit, in the order of a measured bitstring: the last letter
+    /// acts on qubit 0.
+    /// </param>
+    /// <returns>A value in [-1, 1].</returns>
+    /// <example>
+    /// The energy of H = 0.5 ZZ - 0.2 XI:
+    /// <code>
+    /// double energy = 0.5 * qc.Expectation("ZZ") - 0.2 * qc.Expectation("XI");
+    /// </code>
+    /// </example>
+    /// <exception cref="ArgumentException">
+    /// Thrown if there is not exactly one letter per qubit, or a letter is not I, X, Y or Z.
+    /// </exception>
+    public static double Expectation(this QuantumCircuit circuit, string paulis)
+    {
+        if (paulis is null) throw new ArgumentNullException(nameof(paulis));
+
+        if (paulis.Length != circuit.QubitCount)
+            throw new ArgumentException(
+                $"Expected one letter per qubit ({circuit.QubitCount}), but got {paulis.Length}.", nameof(paulis));
+
+        // X and Y flip a qubit; Y and Z negate it when it is 1; every Y adds a factor of i.
+        int flip = 0, sign = 0, ys = 0;
+
+        foreach (char pauli in paulis)
+        {
+            if (pauli is not ('I' or 'X' or 'Y' or 'Z'))
+                throw new ArgumentException($"'{pauli}' is not one of I, X, Y or Z.", nameof(paulis));
+
+            flip = (flip << 1) | (pauli is 'X' or 'Y' ? 1 : 0);
+            sign = (sign << 1) | (pauli is 'Y' or 'Z' ? 1 : 0);
+            if (pauli == 'Y') ys++;
+        }
+
+        Complex sum = Complex.Zero;
+        Complex[] state = circuit.StateVector;
+
+        for (int i = 0; i < state.Length; i++)
+        {
+            Complex term = Complex.Conjugate(state[i ^ flip]) * state[i];
+            bool negative = false;
+
+            for (int bits = i & sign; bits != 0; bits &= bits - 1)
+                negative = !negative;
+
+            sum += negative ? -term : term;
+        }
+
+        // The real part of i^ys * sum; the imaginary part is always zero.
+        return (ys % 4) switch
+        {
+            0 => sum.Real,
+            1 => -sum.Imaginary,
+            2 => -sum.Real,
+            _ => sum.Imaginary
+        };
     }
 
     /// <summary>

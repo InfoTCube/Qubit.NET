@@ -37,5 +37,6 @@ internal enum GateType
     Measure,
     CP,
     MCX,
-    MCZ
+    MCZ,
+    Reset
 }

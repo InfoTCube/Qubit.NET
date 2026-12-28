@@ -4,6 +4,7 @@ using Qubit.NET.Gates;
 using Qubit.NET.Simulation;
 using static QubitNet.Tests.Amplitudes;
 using Qubit.NET;
+using Qubit.NET.Utilities;
 
 namespace QubitNet.Tests;
 
@@ -12,6 +13,89 @@ namespace QubitNet.Tests;
 /// </summary>
 public class RegressionTests
 {
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Non_finite_input_throws_and_leaves_the_circuit_alone(double bad)
+    {
+        QuantumCircuit qc = new(2);
+
+        Assert.Throws<ArgumentException>(() => qc.Rx(0, bad));
+        Assert.Throws<ArgumentException>(() => qc.CU3(0, 1, 0, 0, bad));
+        Assert.Throws<ArgumentException>(() => qc.Initialize(0, bad, 0));
+        Assert.Throws<ArgumentException>(() => qc.Custom(new Complex[,] { { bad, 0 }, { 0, 1 } }, 0));
+
+        Assert.Equal(Complex.One, qc.StateVector[0]);
+        qc.Initialize(0, State.One); // still allowed, so no gate was recorded
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Many_shots_match_the_same_number_of_single_shots(bool gatesInBetween)
+    {
+        const int shots = 20000;
+
+        QuantumCircuit qc = new(3) { RandomSource = new SeededRandomSource(11) };
+        qc.Ry(0, 1.0);
+        qc.CNOT(0, 2);
+        qc.Ry(1, 0.7);
+        qc.CRy(2, 1, 0.9);
+
+        qc.MeasureInto(0, 1);
+        if (gatesInBetween)
+        {
+            qc.H(2);
+            qc.When(1, 1, c => c.Ry(1, 0.5));
+            qc.Reset(0);
+            qc.CRy(1, 0, 1.3);
+        }
+        qc.When(1, 1, c => c.MeasureInto(2, 2)); // correlated with the first outcome
+        if (gatesInBetween) qc.When(2, 1, c => c.H(1));
+        qc.When(1, 0, c => c.MeasureInto(1, 0));
+        qc.Measure(2, 0);
+        qc.Measure(0); // measured again
+        qc.H(0);       // after the last measurement, so it cannot matter
+
+        // One shot at a time takes no shortcuts, and is tested against the live circuit.
+        var expected = Enumerable.Range(0, 5).Select(_ => new Dictionary<string, int>()).ToArray();
+
+        for (int i = 0; i < shots; i++)
+        {
+            var single = Simulator.Run(qc);
+
+            for (int m = 0; m < 5; m++)
+            {
+                if (single[m].MostFrequent is not { } outcome) continue;
+                expected[m].TryGetValue(outcome, out int count);
+                expected[m][outcome] = count + 1;
+            }
+        }
+
+        var actual = Simulator.Run(qc, shots);
+
+        Assert.Equal(5, actual.Count);
+        Assert.Equal(shots, actual[1].Shots + actual[2].Shots); // exactly one branch per shot
+
+        for (int m = 0; m < 5; m++)
+        foreach (string outcome in expected[m].Keys.Union(actual[m].Counts.Keys))
+        {
+            expected[m].TryGetValue(outcome, out int e);
+            actual[m].Counts.TryGetValue(outcome, out int a);
+            Assert.InRange(a - e, -shots / 40, shots / 40);
+        }
+    }
+
+    [Fact]
+    public void Run_rejects_a_negative_shot_count()
+    {
+        QuantumCircuit qc = new(1);
+        qc.Measure(0);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Simulator.Run(qc, -5));
+        Assert.Equal(0, Simulator.Run(qc, 0)[0].Shots);
+    }
+
     [Fact]
     public void Custom_accepts_a_Hadamard_matrix()
     {

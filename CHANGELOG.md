@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1]
+
+### Added
+
+- `Expectation("ZZI")`, the exact expectation value of a Pauli string, last letter on qubit 0.
+- `QuantumCircuit.Reset(qubit)` returns one qubit to |0⟩ mid-circuit. It can be conditional,
+  drawn and exported to QASM. `Reset()` still clears the whole circuit.
+
+### Fixed
+
+- `BlochVector` returned the Y coordinate with the wrong sign: `H` then `S` now gives y = +1.
+  Remove any sign flip you added to work around it.
+- Gates throw `ArgumentException` on a NaN or infinite angle, and `Initialize` and `Custom` on
+  NaN amplitudes or matrix entries, instead of filling the state with NaN.
+- `Simulator.Run` throws `ArgumentOutOfRangeException` on a negative number of shots instead
+  of returning empty results.
+- The Unity `BlochVector` examples put |0⟩ at the top: Unity's up axis is Y, not Z.
+
+### Performance
+
+- `Simulator.Run` samples every shot from one probability table whenever only measurements
+  remain, such as a `MeasureInto` per qubit, not just for a single final `Measure`.
+- Shots share the simulation for as long as their measurement outcomes agree, and gates after
+  the last measurement are skipped.
+- As a result, seeded runs of more than one shot can give different (equally valid) counts
+  than in 1.1.0.
+
 ## [1.1.0]
 
 ### Added
