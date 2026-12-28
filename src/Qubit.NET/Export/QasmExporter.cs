@@ -208,6 +208,7 @@ public static class QasmExporter
             GateType.SWAP => $"swap q[{t[0]}],q[{t[1]}];",
             GateType.Toffoli => $"ccx q[{c[1]}],q[{c[0]}],q[{t[0]}];",
             GateType.Fredkin => $"cswap q[{c[0]}],q[{t[1]}],q[{t[0]}];",
+            GateType.Reset => $"reset q[{t[0]}];",
             GateType.Custom => throw new NotSupportedException(
                 "Custom gates have no OPENQASM 2.0 equivalent. Rebuild the operation from "
                 + "standard gates before exporting."),

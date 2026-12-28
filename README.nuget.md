@@ -6,7 +6,7 @@
 
 # Qubit.NET
 
-**A quantum computing simulator for .NET — and the only one that runs in Unity.**
+**A quantum computing simulator for .NET and Unity.**
 
 Build quantum circuits, apply gates, measure results, draw circuit diagrams, and export to
 OpenQASM so your circuit runs on real hardware. No dependencies.
@@ -73,7 +73,7 @@ Unity has no `Console`, so use the string-returning APIs:
 Debug.Log(qc.ToDiagram());
 
 var (x, y, z) = qc.BlochVector(0);   // drive a Bloch sphere gizmo
-arrow.transform.localPosition = new Vector3((float)x, (float)y, (float)z);
+arrow.transform.localPosition = new Vector3((float)x, (float)z, (float)y); // Unity: Y is up
 ```
 
 A qubit entangled with others sits *inside* the Bloch sphere — maximally entangled means
@@ -111,6 +111,8 @@ qc = QuantumCircuit.from_qasm_file("bell.qasm")
 - **30 gates** — Pauli, Hadamard, phase, √X/√Y/√Z, rotations, U3, controlled and multi-controlled forms, Toffoli, Fredkin, and your own unitary matrices
 - **Mid-circuit measurement and classical feedforward** — `MeasureInto` and `When`, enough for teleportation and error correction
 - **Circuit composition** — `Append` and `Inverse`
+- **Qubit reset** mid-circuit with `Reset(qubit)`
+- **Pauli expectation values** — `qc.Expectation("ZZI")`, for VQE and QAOA
 - **Entanglement entropy** between any subset of qubits and the rest
 - **Partial measurement** of any subset of qubits
 - **Pluggable randomness** via `IRandomSource` — `new PseudoRandomSource(42)` for reproducible runs, or plug in a quantum RNG

@@ -94,6 +94,7 @@ internal static class Helpers
             GateType.Toffoli => ["@", "@", "+"],
             GateType.Fredkin => ["@", "X", "X"],
             GateType.Measure => ["M"],
+            GateType.Reset => ["|0>"],
             GateType.Custom => ["C"],
             _ => [" "]
         };

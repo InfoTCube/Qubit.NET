@@ -268,6 +268,13 @@ Conditional gates are always *recorded*, so `Simulator.Run` re-evaluates the con
 every shot against that shot's own outcomes. Nested `When` bodies run only if every enclosing
 condition holds.
 
+`Reset(qubit)` returns a single qubit to |0⟩ mid-circuit so it can be reused, for example as
+an error-correction ancilla. `Reset()` without arguments clears the whole circuit.
+
+```csharp
+qc.Reset(2);
+```
+
 Quantum teleportation in full:
 
 ```csharp
@@ -395,6 +402,7 @@ var (x, y, z) = qc.BlochVector(0);   // Bloch sphere coordinates — drive a Uni
 qc.QubitProbability(0);              // P(qubit 0 = |1>), tracing out the rest
 Console.WriteLine(qc.ToHistogram()); // ASCII bar chart of outcome probabilities
 qc.EntanglementEntropy(0, 1);        // bits of entanglement between qubits 0, 1 and the rest
+qc.Expectation("ZZI");               // exact ⟨Z⊗Z⊗I⟩, one letter per qubit, the last on qubit 0
 ```
 
 A qubit entangled with others sits inside the sphere — maximally entangled means the
@@ -435,6 +443,7 @@ Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 1
 - [x] Built-in algorithms (Grover, Deutsch–Jozsa, Bernstein–Vazirani, QFT, teleportation)
 - [x] Entanglement entropy measurements
 - [x] Multi-controlled gates and circuit inverses
+- [x] Pauli expectation values and mid-circuit qubit reset
 - [ ] Noise simulation (decoherence, damping)
 - [ ] QASM import
 

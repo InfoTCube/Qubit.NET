@@ -155,6 +155,16 @@ public class ExportTests
     }
 
     [Fact]
+    public void Bloch_vector_after_H_and_S_points_along_y()
+    {
+        QuantumCircuit qc = new(1);
+        qc.H(0);
+        qc.S(0);
+
+        AssertVector((0, 1, 0), qc.BlochVector(0));
+    }
+
+    [Fact]
     public void Bloch_vector_of_a_maximally_entangled_qubit_is_at_the_origin()
     {
         // Each half of a Bell pair is maximally mixed on its own.
