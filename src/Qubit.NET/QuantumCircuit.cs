@@ -32,7 +32,14 @@ public class QuantumCircuit
     /// Defaults to a pseudo-random number generator but can be replaced
     /// with truly random numbers from API or even custom implementation.
     /// </summary>
-    public IRandomSource RandomSource { get; set; } = new PseudoRandomSource();
+    /// <exception cref="ArgumentNullException">Thrown when set to null.</exception>
+    public IRandomSource RandomSource
+    {
+        get => _randomSource;
+        set => _randomSource = value ?? throw new ArgumentNullException(nameof(value));
+    }
+
+    private IRandomSource _randomSource = new PseudoRandomSource();
 
     /// <summary>
     /// A list of quantum gates applied in the circuit.
@@ -99,13 +106,15 @@ public class QuantumCircuit
     /// <param name="qc">The <see cref="QuantumCircuit"/> object to copy.</param>
     public QuantumCircuit(QuantumCircuit qc)
     {
+        if (qc is null) throw new ArgumentNullException(nameof(qc));
+
         QubitCount = qc.QubitCount;
         StateVector = (Complex[])qc.StateVector.Clone();
         Gates = new List<Gate>(qc.Gates);
         Initializations = new List<InitialState>(qc.Initializations);
         _isQubitModified = (bool[])qc._isQubitModified.Clone();
         _classicalBits = (int[])qc._classicalBits.Clone();
-        RandomSource = qc.RandomSource;
+        _randomSource = qc.RandomSource;
     }
 
     /// <summary>
@@ -123,6 +132,8 @@ public class QuantumCircuit
     /// </returns>
     public string Measure(params int[] qubits)
     {
+        if (qubits is null) throw new ArgumentNullException(nameof(qubits));
+
         int[] measured = qubits.Length == 0
             ? Enumerable.Range(0, QubitCount).Reverse().ToArray()
             : (int[])qubits.Clone();
@@ -188,9 +199,13 @@ public class QuantumCircuit
     /// state vector only when the condition currently holds. Bodies can be nested, in which
     /// case every enclosing condition must hold.
     /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown if the value is not 0 or 1.</exception>
     public void When(int classicalBit, int value, Action<QuantumCircuit> body)
     {
         CheckClassicalBit(classicalBit);
+
+        if (value is not (0 or 1))
+            throw new ArgumentOutOfRangeException(nameof(value), value, "A classical bit is either 0 or 1.");
 
         if (body is null) throw new ArgumentNullException(nameof(body));
 
@@ -223,8 +238,15 @@ public class QuantumCircuit
     /// Returns the circuit to its initial state: every qubit back to |0⟩, and the gate list,
     /// initializations and classical bits cleared.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown inside a <see cref="When"/> body. Use <see cref="Reset(int)"/> there.
+    /// </exception>
     public void Reset()
     {
+        if (_activeConditions.Length > 0)
+            throw new InvalidOperationException(
+                "The whole circuit cannot be reset conditionally. Use Reset(qubit) to reset single qubits.");
+
         StateVector = new Complex[1 << QubitCount];
         StateVector[0] = Complex.One;
 
@@ -232,8 +254,6 @@ public class QuantumCircuit
         Initializations.Clear();
         Array.Clear(_isQubitModified, 0, _isQubitModified.Length);
         Array.Clear(_classicalBits, 0, _classicalBits.Length);
-
-        _activeConditions = [];
     }
 
     /// <summary>
@@ -248,6 +268,48 @@ public class QuantumCircuit
     /// <exception cref="QubitIndexOutOfRangeException">Thrown if the qubit index is out of range.</exception>
     public void Reset(int qubit) =>
         Add(new Gate { GateType = GateType.Reset, TargetQubits = [qubit] });
+
+    /// <summary>
+    /// Noise: applies X to a qubit with the given probability.
+    /// </summary>
+    /// <param name="qubit">The index of the qubit.</param>
+    /// <param name="probability">Chance of the error, from 0 to 1.</param>
+    /// <remarks>
+    /// Noise is random, so this circuit's own state shows one possible history.
+    /// <see cref="Simulator"/> draws again for every shot.
+    /// </remarks>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown if the probability is not in [0, 1].</exception>
+    public void BitFlip(int qubit, double probability) => AddNoise(GateType.BitFlip, qubit, probability);
+
+    /// <summary>
+    /// Noise: applies Z to a qubit with the given probability, which destroys superpositions.
+    /// </summary>
+    /// <inheritdoc cref="BitFlip"/>
+    public void PhaseFlip(int qubit, double probability) => AddNoise(GateType.PhaseFlip, qubit, probability);
+
+    /// <summary>
+    /// Noise: with the given probability, applies X, Y or Z to a qubit, each equally likely.
+    /// </summary>
+    /// <remarks>
+    /// Some tools define the strength as the chance of replacing the qubit with a completely
+    /// random one. That strength p corresponds to 0.75 * p here.
+    /// </remarks>
+    /// <inheritdoc cref="BitFlip"/>
+    public void Depolarize(int qubit, double probability) => AddNoise(GateType.Depolarize, qubit, probability);
+
+    /// <summary>
+    /// Noise: energy loss. A qubit in |1⟩ decays to |0⟩ with the given probability, while |0⟩
+    /// is unaffected.
+    /// </summary>
+    /// <inheritdoc cref="BitFlip"/>
+    public void AmplitudeDamp(int qubit, double probability) => AddNoise(GateType.AmplitudeDamp, qubit, probability);
+
+    private void AddNoise(GateType type, int qubit, double probability)
+    {
+        NoiseModel.CheckProbability(probability, nameof(probability));
+
+        Add(new Gate { GateType = type, TargetQubits = [qubit], Parameters = [probability] });
+    }
 
     /// <summary>
     /// Initializes the specified qubit to a predefined basis state: |0⟩, |1⟩, |+⟩, or |−⟩.
@@ -775,6 +837,9 @@ public class QuantumCircuit
     /// </exception>
     public void Custom(Complex[,] matrix, params int[] qubits)
     {
+        if (matrix is null) throw new ArgumentNullException(nameof(matrix));
+        if (qubits is null) throw new ArgumentNullException(nameof(qubits));
+
         int numQubits = qubits.Length;
         if (numQubits < 1 || numQubits > 4)
         {
@@ -851,7 +916,7 @@ public class QuantumCircuit
     /// </code>
     /// </example>
     /// <exception cref="InvalidOperationException">
-    /// Thrown if the circuit contains a measurement, a qubit reset or an initialized qubit, none of which
+    /// Thrown if the circuit contains a measurement, a qubit reset, noise or an initialized qubit, none of which
     /// can be undone.
     /// </exception>
     public QuantumCircuit Inverse()
@@ -921,6 +986,7 @@ public class QuantumCircuit
             
             if (any) sb.Append(" + ");
             if(amplitude == "1") amplitude = string.Empty;
+            if (amplitude.Contains(" ")) amplitude = $"({amplitude})"; // both a real and an imaginary part
             
             sb.Append(amplitude + "|" + binaryState + ">");
             any = true;
@@ -973,9 +1039,7 @@ public class QuantumCircuit
         foreach (int qubit in qubits)
             _isQubitModified[qubit] = true;
 
-        Complex[] state = StateVector;
-        Simulator.Execute(gate, ref state, _classicalBits, RandomSource);
-        StateVector = state;
+        Simulator.Execute(gate, StateVector, _classicalBits, RandomSource);
     }
 
     /// <summary>

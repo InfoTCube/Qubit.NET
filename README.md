@@ -253,6 +253,42 @@ many times as you like.
 
 ---
 
+### 🌫️ Noise
+
+Real quantum hardware makes mistakes. Pass a `NoiseModel` to see how a circuit holds up. The
+circuit itself stays clean, so you can compare it with the ideal run:
+
+```csharp
+var noise = new NoiseModel
+{
+    Depolarizing = 0.01,   // after every gate, on each qubit it touches
+    ReadoutError = 0.02    // each measured bit is reported wrong this often
+};
+
+var ideal = Simulator.Run(qc, 1000)[0];
+var noisy = Simulator.Run(qc, 1000, noise)[0];
+```
+
+You can also place errors by hand:
+
+```csharp
+qc.BitFlip(0, 0.1);         // X with probability 0.1
+qc.PhaseFlip(0, 0.1);       // Z with probability 0.1
+qc.Depolarize(0, 0.1);      // X, Y or Z, equally likely, with probability 0.1
+qc.AmplitudeDamp(0, 0.1);   // |1⟩ decays to |0⟩ with probability 0.1
+```
+
+Every shot draws its own errors, while the circuit's live state shows just one possible history.
+For an expectation value, average over shots:
+
+```csharp
+double zz = Simulator.Expectation(qc, "ZZ", 10000, noise);
+```
+
+OpenQASM 2.0 cannot express noise, so circuits with hand-placed errors cannot be exported.
+
+---
+
 ### 🔀 Classical bits and feedforward
 
 Measuring writes into a classical bit — one per qubit, so measuring qubit `q` fills bit `q`
@@ -444,7 +480,7 @@ Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 1
 - [x] Entanglement entropy measurements
 - [x] Multi-controlled gates and circuit inverses
 - [x] Pauli expectation values and mid-circuit qubit reset
-- [ ] Noise simulation (decoherence, damping)
+- [x] Noise simulation (bit and phase flips, depolarizing, damping, readout errors)
 - [ ] QASM import
 
 ---

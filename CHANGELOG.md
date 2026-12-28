@@ -4,6 +4,34 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0]
+
+### Added
+
+- Noise channels: `BitFlip`, `PhaseFlip`, `Depolarize` and `AmplitudeDamp`.
+- `Simulator.Run(circuit, shots, noise)` with a `NoiseModel` adds noise after every gate, and
+  readout errors, without changing the circuit.
+- `Simulator.Expectation(circuit, "ZZI", shots)` averages an expectation value over shots, for
+  circuits with noise, measurements or resets.
+
+### Fixed
+
+- `When` throws if the value is not 0 or 1. Such a body could never run.
+- `Reset()` throws inside a `When` body, where it cleared the whole circuit and dropped the
+  condition. `Reset(qubit)` still works there.
+- `MeasurementResult.Probability` throws if the outcome does not fit the measurement, instead of
+  returning 0.
+- Null arguments to `Measure`, `Custom`, `Simulator.Run`, `RandomSource` and the copy
+  constructor throw `ArgumentNullException` instead of `NullReferenceException`.
+- Diagrams of circuits with more than 10 qubits were misaligned.
+- `ToString()` puts brackets around amplitudes with a real and an imaginary part,
+  `(0.5 + 0.5i)|00>`, and writes very small ones like `2E-5` instead of `0`.
+
+### Performance
+
+- Measurement, `Reset(qubit)`, `SWAP`, `Fredkin` and custom gates update the state in place, and
+  in parallel from 16 qubits, instead of copying it.
+
 ## [1.1.1]
 
 ### Added

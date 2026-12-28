@@ -246,12 +246,14 @@ public static class QuantumCircuitDrawer
         IList<IList<int>> barPositions, IList<int> widths, QuantumCircuit circuit, int lastGate)
     {
         int counter = -1;
+        int labelWidth = $"q{circuit.QubitCount - 1} (0): ".Length;   // q10 is wider than q9
+
         for (int i = circuit.QubitCount-1; i >= 0; i--)
         {
             InitialState? initialState = circuit.Initializations.FirstOrDefault(init => init.QubitIndex == i);
             char initState = initialState == null ? '0' : Helpers.InitialStateToCharRepresentation(initialState.BasicState);
 
-            sb.Append($"q{i} ({initState}): ");
+            sb.Append($"q{i} ({initState}): ".PadRight(labelWidth));
 
             foreach (var gatePos in gatePositions[circuit.QubitCount-1-i].OrderBy(g => g.Item2))
             {
@@ -293,7 +295,7 @@ public static class QuantumCircuitDrawer
             sb.AppendLine();
             counter = -1;
 
-            sb.Append(' ', 8);
+            sb.Append(' ', labelWidth);
             foreach (var barPos in barPositions[circuit.QubitCount-1-i].OrderBy(b => b))
             {
                 if(i == 0) continue;

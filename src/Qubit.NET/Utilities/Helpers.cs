@@ -44,10 +44,12 @@ internal static class Helpers
 
     /// <summary>
     /// Formats a component to four decimal places using the invariant culture, so output
-    /// does not change with the machine's locale.
+    /// does not change with the machine's locale. Anything that would round to 0 is written
+    /// like 2E-5 instead.
     /// </summary>
     private static string Number(double value) =>
-        value.ToString("0.####", CultureInfo.InvariantCulture);
+        value.ToString(value != 0 && System.Math.Abs(value) < 0.00005 ? "0.####E+0" : "0.####",
+            CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Returns a string array representation of a quantum gate, where each element corresponds
@@ -95,6 +97,10 @@ internal static class Helpers
             GateType.Fredkin => ["@", "X", "X"],
             GateType.Measure => ["M"],
             GateType.Reset => ["|0>"],
+            GateType.BitFlip => ["BF"],
+            GateType.PhaseFlip => ["PF"],
+            GateType.Depolarize => ["DP"],
+            GateType.AmplitudeDamp => ["AD"],
             GateType.Custom => ["C"],
             _ => [" "]
         };
