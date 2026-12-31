@@ -173,6 +173,7 @@ public static class StateInspector
     /// <exception cref="ArgumentException">Thrown if no qubits are given, or one is repeated.</exception>
     public static double EntanglementEntropy(this QuantumCircuit circuit, params int[] qubits)
     {
+        if (qubits is null) throw new ArgumentNullException(nameof(qubits));
         if (qubits.Length == 0) throw new ArgumentException("At least one qubit is required.", nameof(qubits));
 
         foreach (int qubit in qubits)

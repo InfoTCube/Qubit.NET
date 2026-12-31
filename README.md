@@ -176,8 +176,8 @@ qc.MCX([0, 1, 2], 3);
 
 #### ✅ Custom Gate Support
 
-You can custom gates for 1-4 qubits.
-Remember that matrix must be a square matrix of size 2^n x 2^n, where n is number of qubits involved.
+You can define custom gates for 1-4 qubits.
+Remember that the matrix must be a square matrix of size 2^n x 2^n, where n is number of qubits involved.
 The matrix must be unitary — 𝑈†𝑈 = 𝐼
 
 ```csharp
@@ -209,6 +209,13 @@ qc.Append(qft.Inverse());
 ```
 
 Circuits containing measurements or initialized qubits cannot be inverted.
+
+`ToUnitary` returns the matrix of a whole circuit of up to 12 qubits, for example to check that
+two circuits do the same thing:
+
+```csharp
+Complex[,] matrix = qft.ToUnitary();
+```
 
 ---
 
@@ -304,6 +311,13 @@ Conditional gates are always *recorded*, so `Simulator.Run` re-evaluates the con
 every shot against that shot's own outcomes. Nested `When` bodies run only if every enclosing
 condition holds.
 
+A circuit has one classical bit per qubit. If you measure the same qubit repeatedly, ask for
+more:
+
+```csharp
+var qc = new QuantumCircuit(3, 10);   // 3 qubits, 10 classical bits
+```
+
 `Reset(qubit)` returns a single qubit to |0⟩ mid-circuit so it can be reused, for example as
 an error-correction ancilla. `Reset()` without arguments clears the whole circuit.
 
@@ -383,6 +397,12 @@ var tp = Algorithms.Teleportation(c => c.Ry(0, 0.9));
 var sd = Algorithms.SuperdenseCoding(true, false);
 
 qc.QFT();   // Quantum Fourier Transform, in place
+
+// Phase estimation: finds the phase of a T gate, 1/8, using 3 counting qubits
+var qpe = Algorithms.PhaseEstimation(3, 1,
+    prepare: c => c.X(3),
+    controlledUnitary: (c, control) => c.CP(control, 3, Math.PI / 4));
+Console.WriteLine(qpe.Measure(2, 1, 0));              // 001
 ```
 
 Plus `BellStates.PhiPlus/PhiMinus/PsiPlus/PsiMinus/GHZ()`.
@@ -426,6 +446,26 @@ qc = QuantumCircuit.from_qasm_file("teleport.qasm")
 
 OpenQASM 2.0 conditions compare a whole register, so circuits using `When` export one
 register per classical bit. All others export a single `creg c[n]`.
+
+### 📥 OpenQASM import
+
+Load OpenQASM 2.0 circuits, including those saved by Qiskit:
+
+```csharp
+using Qubit.NET.Import;
+
+QuantumCircuit qc = QasmImporter.FromQasm(File.ReadAllText("circuit.qasm"));
+```
+
+```python
+# Qiskit
+from qiskit import qasm2
+qasm2.dump(qc, "circuit.qasm")
+```
+
+Gates defined in the file are expanded, barriers are ignored, and measurements that directly
+follow each other are counted together, highest classical bit first. A mistake in the file
+throws a `FormatException` with its line number. OpenQASM 3 is not supported.
 
 ---
 
@@ -481,7 +521,21 @@ Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 1
 - [x] Multi-controlled gates and circuit inverses
 - [x] Pauli expectation values and mid-circuit qubit reset
 - [x] Noise simulation (bit and phase flips, depolarizing, damping, readout errors)
-- [ ] QASM import
+- [x] QASM import
+- [x] Phase estimation and circuit matrices
+
+### ⚠️ 2.0.0: more simulators, with breaking changes
+
+Everything currently runs on a state vector, which stops at 26 qubits. Version 2.0.0 will
+rework the core so that circuits can run on other simulators too. That needs **breaking
+changes**, mainly around `StateVector` and what `Measure()` returns while a circuit is being
+built. They will be kept as small as possible and listed in the [changelog](CHANGELOG.md).
+
+- [ ] **Stabilizer simulator** (2.0.0): hundreds of qubits for Clifford circuits, such as error correction
+- [ ] **Density matrix simulator** (after 2.0.0): exact results for noisy circuits, without averaging over shots
+- [ ] Maybe more later, such as matrix product states for large circuits with little entanglement
+
+To stay on 1.x until you are ready, use the version range `[1.3.0,2.0.0)` in your project file.
 
 ---
 

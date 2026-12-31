@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0]
+
+### Added
+
+- `QasmImporter.FromQasm(text)` reads OpenQASM 2.0, including the files Qiskit writes: several
+  registers, gate definitions, angle expressions and conditions on whole registers. Mistakes
+  are reported with their line number.
+- `new QuantumCircuit(qubits, classicalBits)` for more classical bits than qubits, and
+  `ClassicalBitCount`.
+- `Algorithms.PhaseEstimation`.
+- `QuantumCircuit.ToUnitary()`, the matrix of a whole circuit of up to 12 qubits.
+
+### Fixed
+
+- QASM export rounded angles to 15 digits. They are now written in full, so they read back as
+  the same number.
+- `Initialize` with amplitudes and a `State` that does not match them exported the wrong state to
+  QASM and drew it in diagrams. Such a `State` is now ignored.
+- `QFT` and `EntanglementEntropy` throw `ArgumentNullException` instead of
+  `NullReferenceException` when the qubits are null.
+
+### Performance
+
+- Single-qubit and controlled gates are faster from 16 qubits.
+
 ## [1.2.0]
 
 ### Added

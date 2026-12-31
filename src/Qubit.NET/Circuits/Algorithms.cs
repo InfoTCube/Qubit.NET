@@ -20,6 +20,8 @@ public static class Algorithms
     /// </remarks>
     public static void QFT(this QuantumCircuit circuit, params int[] qubits)
     {
+        if (qubits is null) throw new ArgumentNullException(nameof(qubits));
+
         int[] targets = qubits.Length == 0
             ? Enumerable.Range(0, circuit.QubitCount).Reverse().ToArray()
             : qubits;
@@ -161,6 +163,57 @@ public static class Algorithms
             qc.X(q);
             qc.H(q);
         }
+    }
+
+    /// <summary>
+    /// Builds a quantum phase estimation circuit. If U|ψ⟩ = e^(2πiφ)|ψ⟩, it finds φ.
+    /// </summary>
+    /// <param name="countingQubits">
+    /// Number of qubits the answer is read from, giving φ to a precision of 1/2^countingQubits.
+    /// These are qubits 0 to <paramref name="countingQubits"/> - 1.
+    /// </param>
+    /// <param name="targetQubits">Number of qubits U acts on, which come after the counting qubits.</param>
+    /// <param name="prepare">Prepares |ψ⟩ on the target qubits, from |0⟩.</param>
+    /// <param name="controlledUnitary">
+    /// Applies U to the target qubits, controlled on the qubit it is given. Called
+    /// 2^countingQubits - 1 times.
+    /// </param>
+    /// <returns>
+    /// The prepared circuit. Measuring the counting qubits, highest first, most likely gives the
+    /// integer closest to φ · 2^countingQubits, with 2^countingQubits itself read as 0.
+    /// </returns>
+    /// <example>
+    /// The phase of a T gate, 1/8:
+    /// <code>
+    /// var qpe = Algorithms.PhaseEstimation(3, 1, c => c.X(3), (c, control) => c.CP(control, 3, Math.PI / 4));
+    /// qpe.Measure(2, 1, 0);   // "001", so 1/8
+    /// </code>
+    /// </example>
+    public static QuantumCircuit PhaseEstimation(int countingQubits, int targetQubits,
+        Action<QuantumCircuit> prepare, Action<QuantumCircuit, int> controlledUnitary)
+    {
+        if (countingQubits < 1) throw new ArgumentOutOfRangeException(nameof(countingQubits));
+        if (targetQubits < 1) throw new ArgumentOutOfRangeException(nameof(targetQubits));
+        if (prepare is null) throw new ArgumentNullException(nameof(prepare));
+        if (controlledUnitary is null) throw new ArgumentNullException(nameof(controlledUnitary));
+
+        QuantumCircuit qc = new(countingQubits + targetQubits);
+
+        prepare(qc);
+
+        for (int q = 0; q < countingQubits; q++)
+            qc.H(q);
+
+        // Leaves the counting qubits in the Fourier transform of the answer.
+        for (int q = 0; q < countingQubits; q++)
+        for (int i = 0; i < 1 << q; i++)
+            controlledUnitary(qc, q);
+
+        QuantumCircuit qft = new(countingQubits);
+        qft.QFT();
+        qc.Append(qft.Inverse());
+
+        return qc;
     }
 
     /// <summary>
