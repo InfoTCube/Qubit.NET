@@ -528,14 +528,29 @@ Memory is the real limit — the state vector holds 2ⁿ complex amplitudes at 1
 
 Everything currently runs on a state vector, which stops at 26 qubits. Version 2.0.0 will
 rework the core so that circuits can run on other simulators too. That needs **breaking
-changes**, mainly around `StateVector` and what `Measure()` returns while a circuit is being
-built. They will be kept as small as possible and listed in the [changelog](CHANGELOG.md).
+changes**, mainly around `StateVector`, what `Measure()` returns while a circuit is being
+built, and what gate methods return. They will be kept as small as possible and listed in the [changelog](CHANGELOG.md).
 
-- [ ] **Stabilizer simulator** (2.0.0): hundreds of qubits for Clifford circuits, such as error correction
-- [ ] **Density matrix simulator** (after 2.0.0): exact results for noisy circuits, without averaging over shots
-- [ ] Maybe more later, such as matrix product states for large circuits with little entanglement
+- [ ] **Stabilizer simulator**: hundreds of qubits for Clifford circuits, such as error correction
+- [ ] **Chainable gates**: `qc.H(0).CNOT(0, 1)`
+- [ ] **Named measurement results**, instead of finding them by position
 
 To stay on 1.x until you are ready, use the version range `[1.3.0,2.0.0)` in your project file.
+
+### After 2.0.0
+
+Plans rather than promises, in no fixed order:
+
+- [ ] **Density matrix simulator**: exact results for noisy circuits, without averaging over shots
+- [ ] **Observables and variational circuits**: sums of Pauli terms, adjustable parameters and gradients, for VQE and QAOA
+- [ ] **SVG circuit diagrams**
+- [ ] **Circuit optimizer**, with depth and gate counts
+- [ ] **More algorithms**: error-correction codes, QAOA for MaxCut, and Shor for small numbers
+- [ ] **More gates**: `P`, `RXX`, `RYY`, `RZZ`, `iSWAP`, and controls on any gate
+- [ ] Maybe more simulators, such as matrix product states for large circuits with little entanglement
+- [ ] **Unity sample** with an interactive Bloch sphere
+- [ ] **Browser playground** to try circuits without installing anything
+- [ ] **.NET notebook support**: diagrams and histograms that display by themselves
 
 ---
 
