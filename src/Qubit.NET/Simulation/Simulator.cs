@@ -69,7 +69,7 @@ public static class Simulator
             Finished = (state, count) => sum += count * StateInspector.Expectation(state, qc.QubitCount, paulis)
         };
 
-        runner.Run(0, InitialState(qc), new int[qc.QubitCount], shots);
+        runner.Run(0, InitialState(qc), new int[qc.ClassicalBitCount], shots);
 
         return sum / shots;
     }
@@ -85,7 +85,7 @@ public static class Simulator
 
         ShotRunner runner = new(gates, qc.RandomSource, noise?.ReadoutError ?? 0);
 
-        if (gates.Length > 0 && shots > 0) runner.Run(0, InitialState(qc), new int[qc.QubitCount], shots);
+        if (gates.Length > 0 && shots > 0) runner.Run(0, InitialState(qc), new int[qc.ClassicalBitCount], shots);
 
         return runner.Results.OfType<MeasurementResult>().ToList();
     }

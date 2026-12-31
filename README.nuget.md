@@ -63,7 +63,7 @@ q0 (0): ─[H]───@────@───[X]──[M]─
 
 ## Unity
 
-Qubit.NET ships a `netstandard2.1` build, so it works in Unity 2021.2+. Install through
+Qubit.NET ships `netstandard2.0` and `netstandard2.1` builds, so it works in Unity 2018 and later. Install through
 [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity), or drop
 `lib/netstandard2.1/Qubit.NET.dll` into `Assets/Plugins/`.
 
@@ -91,7 +91,7 @@ var bv = Algorithms.BernsteinVazirani([true, false, true]);
 Console.WriteLine(bv.Measure(2, 1, 0));               // 101
 ```
 
-Also: Deutsch–Jozsa, teleportation, superdense coding, QFT, and the Bell and GHZ states.
+Also: phase estimation, Deutsch–Jozsa, teleportation, superdense coding, QFT, and the Bell and GHZ states.
 
 ## Run on real hardware
 
@@ -106,11 +106,19 @@ File.WriteAllText("bell.qasm", qc.ToQasm());
 qc = QuantumCircuit.from_qasm_file("bell.qasm")
 ```
 
+And back again, from any OpenQASM 2.0 file:
+
+```csharp
+using Qubit.NET.Import;
+
+QuantumCircuit qc = QasmImporter.FromQasm(File.ReadAllText("bell.qasm"));
+```
+
 ## What else is in the box
 
 - **30 gates** — Pauli, Hadamard, phase, √X/√Y/√Z, rotations, U3, controlled and multi-controlled forms, Toffoli, Fredkin, and your own unitary matrices
 - **Mid-circuit measurement and classical feedforward** — `MeasureInto` and `When`, enough for teleportation and error correction
-- **Circuit composition** — `Append` and `Inverse`
+- **Circuit composition** — `Append` and `Inverse`, and `ToUnitary` for the matrix of a whole circuit
 - **Noise simulation** — bit and phase flips, depolarizing, amplitude damping and readout errors: `Simulator.Run(qc, 1000, new NoiseModel { Depolarizing = 0.01 })`
 - **Qubit reset** mid-circuit with `Reset(qubit)`
 - **Pauli expectation values** — `qc.Expectation("ZZI")`, for VQE and QAOA
@@ -121,6 +129,12 @@ qc = QuantumCircuit.from_qasm_file("bell.qasm")
 
 Up to 26 qubits; memory is the limit, since the state vector holds 2ⁿ complex amplitudes
 (20 qubits ≈ 16 MB, 24 ≈ 256 MB).
+
+## Coming in 2.0.0
+
+More simulators: a stabilizer simulator for circuits with hundreds of qubits, then a density
+matrix simulator for exact noise, and maybe more. **2.0.0 will contain breaking changes**; see the
+[roadmap](https://github.com/InfoTCube/Qubit.NET#-future-roadmap).
 
 ---
 

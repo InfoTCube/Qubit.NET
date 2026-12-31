@@ -50,12 +50,12 @@ public static class QasmExporter
 
         if (splitBits)
         {
-            for (int bit = 0; bit < circuit.QubitCount; bit++)
+            for (int bit = 0; bit < circuit.ClassicalBitCount; bit++)
                 sb.AppendLine($"creg c{bit}[1];");
         }
         else
         {
-            sb.AppendLine($"creg c[{circuit.QubitCount}];");
+            sb.AppendLine($"creg c[{circuit.ClassicalBitCount}];");
         }
 
         sb.AppendLine();
@@ -238,6 +238,16 @@ public static class QasmExporter
     private static string Angles(Gate gate) =>
         string.Join(",", gate.Parameters.Select(Format));
 
-    private static string Format(double value) =>
-        value.ToString("0.############################", CultureInfo.InvariantCulture);
+    /// <summary>Written with as many digits as it takes to read back as the same number.</summary>
+    private static string Format(double value)
+    {
+        string text = value.ToString("R", CultureInfo.InvariantCulture);
+
+        // On .NET Framework "R" is sometimes a digit or two short.
+        if (double.Parse(text, CultureInfo.InvariantCulture) != value)
+            text = value.ToString("G17", CultureInfo.InvariantCulture);
+
+        // OpenQASM 2.0 only allows an exponent after a decimal point.
+        return text.Contains("E") && !text.Contains(".") ? text.Replace("E", ".0E") : text;
+    }
 }

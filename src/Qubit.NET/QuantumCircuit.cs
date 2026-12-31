@@ -17,6 +17,11 @@ public class QuantumCircuit
     /// Number of qubits in the register.
     /// </summary>
     public int QubitCount { get; }
+
+    /// <summary>
+    /// Number of classical bits, one per qubit unless the constructor was told otherwise.
+    /// </summary>
+    public int ClassicalBitCount => _classicalBits.Length;
     
     /// <summary>
     /// State vector representing the current quantum state.
@@ -59,7 +64,7 @@ public class QuantumCircuit
     private readonly bool[] _isQubitModified;
 
     /// <summary>
-    /// Classical bits holding measurement outcomes. One per qubit: measuring qubit q writes
+    /// Classical bits holding measurement outcomes, at least one per qubit: measuring qubit q writes
     /// into classical bit q unless <see cref="MeasureInto"/> says otherwise.
     /// </summary>
     private readonly int[] _classicalBits;
@@ -81,19 +86,33 @@ public class QuantumCircuit
     /// Initializes quantum circuit with specified number of qubits in 0 state.
     /// </summary>
     /// <param name="qubitCount">Number of qubits, from 1 to <see cref="MaxQubitCount"/>.</param>
-    public QuantumCircuit(int qubitCount)
+    public QuantumCircuit(int qubitCount) : this(qubitCount, qubitCount) { }
+
+    /// <summary>
+    /// Initializes quantum circuit with specified number of qubits in 0 state, and more classical
+    /// bits than qubits, for circuits that measure the same qubit repeatedly.
+    /// </summary>
+    /// <param name="qubitCount">Number of qubits, from 1 to <see cref="MaxQubitCount"/>.</param>
+    /// <param name="classicalBitCount">
+    /// Number of classical bits. At least <paramref name="qubitCount"/>, because
+    /// <see cref="Measure"/> writes qubit q into bit q. Use <see cref="MeasureInto"/> to reach the others.
+    /// </param>
+    public QuantumCircuit(int qubitCount, int classicalBitCount)
     {
         if (qubitCount <= 0)
             throw new ArgumentOutOfRangeException(nameof(qubitCount), qubitCount, "Qubit count must be positive.");
         if (qubitCount > MaxQubitCount)
             throw new ArgumentOutOfRangeException(nameof(qubitCount), qubitCount,
                 $"Qubit count can be at most {MaxQubitCount}.");
+        if (classicalBitCount < qubitCount)
+            throw new ArgumentOutOfRangeException(nameof(classicalBitCount), classicalBitCount,
+                "There must be at least one classical bit per qubit.");
 
         QubitCount = qubitCount;
         StateVector = new Complex[1 << qubitCount];
         StateVector[0] = new Complex(1, 0);
         _isQubitModified = new bool[qubitCount];
-        _classicalBits = new int[qubitCount];
+        _classicalBits = new int[classicalBitCount];
     }
 
     /// <summary>
@@ -323,31 +342,19 @@ public class QuantumCircuit
     /// </exception>
     public void Initialize(int qubit, State state)
     {
-        Complex alpha, beta;
-
-        switch (state)
-        {
-            case State.Zero:
-                alpha = Complex.One;
-                beta = Complex.Zero;
-                break;
-            case State.One:
-                alpha = Complex.Zero;
-                beta = Complex.One;
-                break;
-            case State.Plus:
-                alpha = beta = new Complex(1 / System.Math.Sqrt(2), 0);
-                break;
-            case State.Minus:
-                alpha = new Complex(1 / System.Math.Sqrt(2), 0);
-                beta = new Complex(-1 / System.Math.Sqrt(2), 0);
-                break;
-            default:
-                throw new ArgumentException("Unknown basis state.");
-        }
+        var (alpha, beta) = BasisAmplitudes(state) ?? throw new ArgumentException("Unknown basis state.");
 
         Initialize(qubit, alpha, beta, state);
     }
+
+    private static (Complex Alpha, Complex Beta)? BasisAmplitudes(State state) => state switch
+    {
+        State.Zero => (1, 0),
+        State.One => (0, 1),
+        State.Plus => (1 / System.Math.Sqrt(2), 1 / System.Math.Sqrt(2)),
+        State.Minus => (1 / System.Math.Sqrt(2), -1 / System.Math.Sqrt(2)),
+        _ => null
+    };
     
     /// <summary>
     /// Initializes the specified qubit to an arbitrary single-qubit state defined by amplitudes α and β.
@@ -355,7 +362,9 @@ public class QuantumCircuit
     /// <param name="qubit">The index of the qubit to initialize.</param>
     /// <param name="alpha">Amplitude for the |0⟩ component of the qubit.</param>
     /// <param name="beta">Amplitude for the |1⟩ component of the qubit.</param>
-    /// <param name="state">Optional description of the state.</param>
+    /// <param name="state">
+    /// Optional description of the state, used in diagrams. Ignored if it does not match the amplitudes.
+    /// </param>
     /// <exception cref="QubitIndexOutOfRangeException">
     /// Thrown if the qubit index is out of range.
     /// </exception>
@@ -383,6 +392,12 @@ public class QuantumCircuit
         if (!(System.Math.Abs(normSquared - 1.0) <= QuantumMath.Tolerance)) // written so that NaN fails
             throw new ArgumentException(
                 $"A qubit state must be normalized: |alpha|^2 + |beta|^2 must equal 1, but was {normSquared}.");
+
+        // Diagrams and QASM export go by the description, so a wrong one must not be kept.
+        if (BasisAmplitudes(state) is not { } named
+            || Complex.Abs(named.Alpha - alpha) > QuantumMath.Tolerance
+            || Complex.Abs(named.Beta - beta) > QuantumMath.Tolerance)
+            state = State.Custom;
 
         StateVector = QuantumMath.InitializeState(StateVector, qubit, alpha, beta);
         
@@ -870,12 +885,15 @@ public class QuantumCircuit
     /// Appends every gate and measurement of another circuit to this one, qubit for qubit.
     /// </summary>
     /// <param name="circuit">
-    /// The circuit to append, which is left unchanged. It may have fewer qubits than this one.
+    /// The circuit to append, which is left unchanged. It may have fewer qubits and classical
+    /// bits than this one.
     /// </param>
     /// <remarks>
     /// Inside a <see cref="When"/> body the appended gates become conditional like any others.
     /// </remarks>
-    /// <exception cref="ArgumentException">Thrown if the circuit has more qubits than this one.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown if the circuit has more qubits or classical bits than this one.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// Thrown if the circuit initializes a qubit that already has gates here.
     /// </exception>
@@ -886,6 +904,11 @@ public class QuantumCircuit
         if (circuit.QubitCount > QubitCount)
             throw new ArgumentException(
                 $"Cannot append a {circuit.QubitCount} qubit circuit to a {QubitCount} qubit circuit.", nameof(circuit));
+
+        if (circuit.ClassicalBitCount > ClassicalBitCount)
+            throw new ArgumentException(
+                $"Cannot append a circuit with {circuit.ClassicalBitCount} classical bits to one with {ClassicalBitCount}.",
+                nameof(circuit));
 
         // Checked before anything is applied, so a failed append leaves this circuit alone.
         foreach (var init in circuit.Initializations)
@@ -925,13 +948,60 @@ public class QuantumCircuit
             throw new InvalidOperationException(
                 "A circuit with initialized qubits cannot be inverted. Prepare the state with gates instead.");
 
-        QuantumCircuit inverse = new(QubitCount) { RandomSource = RandomSource };
+        QuantumCircuit inverse = new(QubitCount, ClassicalBitCount) { RandomSource = RandomSource };
 
         foreach (Gate gate in Enumerable.Reverse(Gates))
         foreach (Gate undo in gate.Inverse())
             inverse.Add(undo);
 
         return inverse;
+    }
+
+    /// <summary>
+    /// Largest circuit <see cref="ToUnitary"/> accepts. Its matrix has 4^n entries, 256 MB at 12 qubits.
+    /// </summary>
+    private const int MaxUnitaryQubits = 12;
+
+    /// <summary>
+    /// The matrix of the whole circuit, for example to check that two circuits do the same thing.
+    /// </summary>
+    /// <returns>
+    /// A 2ⁿ×2ⁿ unitary matrix. Column j is the state the circuit turns basis state j into, with
+    /// qubit 0 least significant.
+    /// </returns>
+    /// <remarks>
+    /// <see cref="Custom"/> takes the first listed qubit as most significant, so pass the qubits
+    /// highest first to apply the matrix with it.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown if the circuit has initialized qubits, measurements, resets, noise or conditional
+    /// gates, or more than 12 qubits.
+    /// </exception>
+    public Complex[,] ToUnitary()
+    {
+        if (QubitCount > MaxUnitaryQubits)
+            throw new InvalidOperationException($"The matrix of more than {MaxUnitaryQubits} qubits is too large.");
+
+        if (Initializations.Count > 0 || Gates.Any(g => g.Matrix is null || g.Conditions.Length > 0))
+            throw new InvalidOperationException(
+                "Only a circuit made entirely of unconditional gates has a unitary matrix.");
+
+        int size = 1 << QubitCount;
+        Complex[,] unitary = new Complex[size, size];
+
+        for (int column = 0; column < size; column++)
+        {
+            Complex[] state = new Complex[size];
+            state[column] = Complex.One;
+
+            foreach (Gate gate in Gates)
+                QuantumMath.ApplyGate(state, gate);
+
+            for (int row = 0; row < size; row++)
+                unitary[row, column] = state[row];
+        }
+
+        return unitary;
     }
 
     /// <summary>
@@ -1016,7 +1086,7 @@ public class QuantumCircuit
     /// Validates and records a gate or measurement, then runs it on the live state if the
     /// conditions in force hold. Everything that acts on the circuit goes through here.
     /// </summary>
-    private void Add(Gate gate)
+    internal void Add(Gate gate)
     {
         int[] qubits = gate.ControlQubits.Concat(gate.TargetQubits).ToArray();
 
@@ -1088,7 +1158,7 @@ public class QuantumCircuit
     }
 
     /// <summary>
-    /// Checks that a classical bit index is within the valid range [0, QubitCount).
+    /// Checks that a classical bit index is within the valid range [0, ClassicalBitCount).
     /// </summary>
     /// <param name="classicalBit">The index of the classical bit to check.</param>
     /// <exception cref="QubitIndexOutOfRangeException">
@@ -1096,9 +1166,9 @@ public class QuantumCircuit
     /// </exception>
     private void CheckClassicalBit(int classicalBit)
     {
-        if (classicalBit < 0 || classicalBit >= QubitCount)
+        if (classicalBit < 0 || classicalBit >= ClassicalBitCount)
             throw new QubitIndexOutOfRangeException(
-                $"Invalid index ({classicalBit}): classical bit index must be between [0 and {QubitCount})");
+                $"Invalid index ({classicalBit}): classical bit index must be between [0 and {ClassicalBitCount})");
     }
     
     /// <summary>

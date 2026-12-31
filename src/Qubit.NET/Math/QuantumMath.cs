@@ -105,12 +105,11 @@ internal static class QuantumMath
         Complex g00 = gate[0, 0], g01 = gate[0, 1], g10 = gate[1, 0], g11 = gate[1, 1];
         int bitMask = 1 << targetQubit;
 
-        // Below the threshold the thread pool costs more than the work itself.
-        if (state.Length >= ParallelThreshold)
+        ForEachChunk(state.Length, (from, to, _) =>
         {
-            Parallel.For(0, state.Length, i =>
+            for (int i = from; i < to; i++)
             {
-                if ((i & bitMask) != 0) return;
+                if ((i & bitMask) != 0) continue;
 
                 int flipped = i | bitMask;
                 Complex a = state[i];
@@ -118,22 +117,8 @@ internal static class QuantumMath
 
                 state[i] = g00 * a + g01 * b;
                 state[flipped] = g10 * a + g11 * b;
-            });
-
-            return state;
-        }
-
-        for (int i = 0; i < state.Length; i++)
-        {
-            if ((i & bitMask) != 0) continue;
-
-            int flipped = i | bitMask;
-            Complex a = state[i];
-            Complex b = state[flipped];
-
-            state[i] = g00 * a + g01 * b;
-            state[flipped] = g10 * a + g11 * b;
-        }
+            }
+        });
 
         return state;
     }
@@ -181,11 +166,11 @@ internal static class QuantumMath
         foreach (int control in controlQubits)
             controlMask |= 1 << control;
 
-        if (state.Length >= ParallelThreshold)
+        ForEachChunk(state.Length, (from, to, _) =>
         {
-            Parallel.For(0, state.Length, i =>
+            for (int i = from; i < to; i++)
             {
-                if ((i & targetMask) != 0 || (i & controlMask) != controlMask) return;
+                if ((i & targetMask) != 0 || (i & controlMask) != controlMask) continue;
 
                 int flipped = i | targetMask;
                 Complex a = state[i];
@@ -193,22 +178,8 @@ internal static class QuantumMath
 
                 state[i] = g00 * a + g01 * b;
                 state[flipped] = g10 * a + g11 * b;
-            });
-
-            return state;
-        }
-
-        for (int i = 0; i < state.Length; i++)
-        {
-            if ((i & targetMask) != 0 || (i & controlMask) != controlMask) continue;
-
-            int flipped = i | targetMask;
-            Complex a = state[i];
-            Complex b = state[flipped];
-
-            state[i] = g00 * a + g01 * b;
-            state[flipped] = g10 * a + g11 * b;
-        }
+            }
+        });
 
         return state;
     }

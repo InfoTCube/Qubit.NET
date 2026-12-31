@@ -114,9 +114,9 @@ public static class QuantumCircuitDrawer
         int lastGate = 0;
 
         // The qubit whose measurement last wrote each classical bit, and the first column
-        // after it. A bit nothing has written yet is drawn as its own qubit.
-        int[] bitSource = Enumerable.Range(0, circuit.QubitCount).ToArray();
-        int[] bitReady = new int[circuit.QubitCount];
+        // after it. A bit nothing has written yet is drawn as its own qubit, if it has one.
+        int[] bitSource = Enumerable.Range(0, circuit.ClassicalBitCount).ToArray();
+        int[] bitReady = new int[circuit.ClassicalBitCount];
         
         foreach (var gate in circuit.Gates)
         {
@@ -142,7 +142,7 @@ public static class QuantumCircuitDrawer
             // so it must be laid out after that wire's last gate and connected back to it.
             // The source is not in involvedQubits, which drives symbol placement, only layout.
             var layoutQubits = involvedQubits
-                .Union(gate.Conditions.Select(c => bitSource[c.Bit]))
+                .Union(gate.Conditions.Select(c => bitSource[c.Bit]).Where(q => q < circuit.QubitCount))
                 .ToList();
 
             int farthestIndex = gate.Conditions.Select(c => bitReady[c.Bit]).DefaultIfEmpty(0).Max();
